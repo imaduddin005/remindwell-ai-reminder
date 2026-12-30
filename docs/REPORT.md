@@ -1,25 +1,46 @@
-# Short implementation report
+# Report: from design to working service
 
-## What was built
+## What I built
 
-Remindwell is a working first-version web application with business accounts, CSV and Excel intake, validation, personalized English and Urdu drafts, human approval, scheduling, a database-backed worker, delivery results, CSV export, unsubscribe links, blocked addresses and an activity log.
+A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 
-The application supports a safe simulation mode and optional OpenAI and Resend integrations. It runs locally with SQLite and is configured for PostgreSQL. Render and Vercel/Neon preview configurations are included.
+- **Accounts.** Each business sees only its own data.
+- **Customers.** CSV or Excel upload, or typing one customer. Every row is checked and bad rows show a reason.
+- **AI writing.** A different email per customer, in English or Urdu, based on their situation (for example "slightly late" or "long overdue"). Code checks the text and falls back to a safe template.
+- **Approval.** A person reads, edits or rewrites emails. Nothing is sent before approval.
+- **Sending.** On time, inside the business's hours, in fair turns between businesses, with a daily limit, safe retries, pause, cancel and unsubscribe.
+- **Results.** The state and history of every email, filters, an Excel export and an activity log.
 
-## Design changes
+## What I kept from the design
 
-The original report proposed AWS Fargate, RDS, S3, SES and SNS/SQS. This version uses a single FastAPI application with a small browser interface and a database-backed worker. Render is simpler for a first deployment and keeps the web app and database together. Resend provides an email API and signed events. The database retains validated rows, and raw uploads are not retained.
+- PostgreSQL is both the database and the queue, so a job and its status can never disagree.
+- "AI writes the words, code writes the facts." Names, emails, dates and amounts are never sent to the AI.
+- The same reminder cannot be created twice, because a unique key in the database refuses it.
+- The state "sending" is saved before the provider is called. If the answer is unclear, the email becomes "unknown" and is never resent automatically. A person decides.
 
-For a preview without Render's card verification, the application also supports Vercel with Neon PostgreSQL and a scheduled worker endpoint. This introduces short, periodic worker runs and limits throughput.
+## What I changed, and why
 
-The worker preserves the report’s conservative rule for uncertain sends. It records an attempt before calling the provider and does not automatically resend ambiguous requests. It also uses a stable provider idempotency key. The report’s proposed 200-business throughput and availability targets have not been demonstrated.
+| Design | Now | Reason |
+| --- | --- | --- |
+| AWS (Fargate, RDS) | Vercel and Neon | Free, quick to set up, and enough for a first version |
+| Always-running workers | Short turns, started by a schedule or an open page | Free hosting stops idle programs |
+| Amazon SES | Gmail or Resend, behind one function | SES starts restricted and needs a domain. Gmail works today |
+| Overnight AI batches | Five emails per live request | Results in seconds, and fewer requests on a free plan |
+| One AI company | Gemini, Claude or OpenAI by one setting | All three accept the same request format |
+| Files kept in S3 | Rows saved in the database, file not kept | One less system and less private data stored |
+| Row-level security | Every route checks the owner | Simpler. The database rule should be added before real customers |
+| Verify each business | Practice mode, with a code to unlock real email | Anyone can try the link, but strangers cannot send email from it |
 
-## Deliberately deferred
+## What I left out, and why
 
-Staff roles, self-service domain verification, per-business sender identities, billing, automated capacity booking, large-scale AI batches, advanced fairness and rate coordination, formal retention/deletion workflows, high availability, production monitoring and backup restoration exercises are outside this first version. They require additional infrastructure, operational controls and testing.
+- **Staff roles, billing, each business's own sending domain:** not needed to prove the main idea.
+- **Booking check and the 200-business scale:** needs paid servers and a load test. I have not shown that this version reaches the design's volume targets.
+- **Payment links:** a wrong or fake link is dangerous before businesses are verified.
+- **Automatic deletion after 90 days, backup drills, alerts:** needed before real customers, not for a first version.
 
-The operator controls one sending identity and invitation code. Production use needs verified domain configuration, privacy and email-law review, native Urdu review, provider account setup, monitoring, backups and a load test. The free Render preview can sleep and its free database expires after 30 days. It is intended for evaluation.
+## How it was checked
 
-## Verification
+- 25 automated tests cover upload, AI text checks, privacy of the AI request, mail failures, retries, fair turns, sending hours, duplicates, separation of businesses and a 5,000-row list.
+- The full workflow was run in a browser against a PostgreSQL engine in the same mode as the online version.
 
-Automated tests exercise imports, campaign creation and deduplication, editing, approval, simulated sending, tenant isolation, CSRF, unsubscribe, uncertain sends and event ordering. Real provider delivery and hosted deployment require external credentials and have not been verified in this workspace.
+Still to do before real use: a native Urdu speaker should review the emails, and privacy and email laws should be checked.

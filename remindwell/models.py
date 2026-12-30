@@ -1,6 +1,7 @@
+"""MODULE 2b - The database tables, one class per table."""
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now, uid
@@ -17,6 +18,13 @@ class Business(Record, Base):
     timezone: Mapped[str] = mapped_column(String(80), default="UTC")
     daily_limit: Mapped[int] = mapped_column(Integer, default=100)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Real email only leaves for businesses that entered the invitation code.
+    live: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Emails are sent only between these local hours (0 to 24 means any time).
+    send_from_hour: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    send_to_hour: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
+    # Used for fair turns: whoever was served longest ago goes next.
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class User(Record, Base):
@@ -70,6 +78,7 @@ class Campaign(Record, Base):
 
 
 class Job(Record, Base):
+    """One email to one customer. This table is also the work queue."""
     __tablename__ = "jobs"
     __table_args__ = (UniqueConstraint("business_id", "reminder_key"),
                       Index("ix_jobs_work", "state", "next_at"))

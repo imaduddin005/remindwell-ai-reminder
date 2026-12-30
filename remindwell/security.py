@@ -1,3 +1,4 @@
+"""MODULE 2c - Passwords, signed links and signature checks."""
 import base64
 import hashlib
 import hmac

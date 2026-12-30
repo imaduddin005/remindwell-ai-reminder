@@ -1,3 +1,7 @@
-email,name,reference,due_date,amount,currency,language
-amina@example.com,Amina Khan,INV-1001,2027-01-15,125.00,USD,en
-hamza@example.com,Hamza Ali,INV-1002,2027-01-18,85.00,USD,ur
+﻿email,name,reference,due_date,amount,currency,language
+amina@example.com,Amina Khan,INV-1001,2027-01-15,12500,PKR,en
+hamza@example.com,Hamza Ali,INV-1002,2026-12-20,8500,PKR,ur
+sara@example.com,Sara Ahmed,INV-1003,2026-11-10,40000,PKR,en
+bilal@example.com,بلال احمد,INV-1004,2027-01-02,6200,PKR,ur
+john@example.com,John Smith,INV-1005,2026-12-28,95.50,USD,en
+not-an-email,Broken Row,INV-1006,2027-01-15,100,PKR,en

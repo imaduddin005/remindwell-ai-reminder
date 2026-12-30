@@ -1,3 +1,4 @@
+"""MODULE 3 - Reading a customer file. Every row is kept, with a clear reason if it is wrong."""
 import csv
 import io
 import re
@@ -11,6 +12,11 @@ from openpyxl import load_workbook
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 FIELDS = {"email", "name", "reference", "due_date", "amount", "currency", "language"}
+# Other names people commonly give these columns.
+ALIASES = {"email_address": "email", "e-mail": "email", "customer": "name", "customer_name": "name", "full_name": "name",
+           "invoice": "reference", "invoice_number": "reference", "invoice_no": "reference", "appointment_number": "reference",
+           "date": "due_date", "appointment_date": "due_date", "lang": "language"}
+LANGUAGES = {"": "en", "english": "en", "urdu": "ur"}
 
 
 def parse_file(filename, content):
@@ -50,6 +56,9 @@ def parse_file(filename, content):
     if len(rows) > MAX_ROWS + 1:
         raise ValueError("The file exceeds 5,000 customer rows.")
     headers = [str(x or "").strip().lower().replace(" ", "_") for x in rows[0]]
+    headers = [ALIASES.get(x, x) for x in headers]
+    while headers and not headers[-1]:  # spreadsheets often leave empty columns at the end
+        headers.pop()
     if len(headers) > 30 or len(set(headers)) != len(headers) or not {"email", "name"}.issubset(headers):
         raise ValueError("The header must contain unique email and name columns.")
     result, seen = [], set()
@@ -78,7 +87,7 @@ def parse_file(filename, content):
             try:
                 item["due_date"] = date.fromisoformat(item["due_date"]).isoformat()
             except ValueError:
-                errors.append("due_date must use YYYY-MM-DD")
+                errors.append("due_date must look like 2027-01-31 (year-month-day)")
         if item["amount"]:
             try:
                 amount = Decimal(item["amount"])
@@ -90,9 +99,9 @@ def parse_file(filename, content):
         item["currency"] = item["currency"].upper()
         if item["amount"] and not re.fullmatch(r"[A-Z]{3}", item["currency"]):
             errors.append("amount requires a three-letter currency")
-        item["language"] = item["language"].lower() or "en"
+        item["language"] = LANGUAGES.get(item["language"].lower(), item["language"].lower())
         if item["language"] not in {"en", "ur"}:
-            errors.append("language must be en or ur")
+            errors.append("language must be en (English) or ur (Urdu)")
         if not item["reference"] and not item["due_date"]:
             errors.append("provide a reference or due_date to identify this reminder")
         key = (item["email"], item["reference"].casefold() or (item["name"].casefold(), item["due_date"]))

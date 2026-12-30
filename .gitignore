@@ -1,4 +1,7 @@
 .venv/
+.tools/
+.vercel/
+models/
 __pycache__/
 *.py[cod]
 .env
@@ -13,3 +16,4 @@ __pycache__/
 .idea/
 .vscode/
 dist/
+.claude/

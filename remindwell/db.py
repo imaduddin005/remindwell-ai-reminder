@@ -1,7 +1,8 @@
+"""MODULE 2a - The database connection. SQLite on your computer, PostgreSQL online."""
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -45,12 +46,23 @@ engine = make_engine(settings.database_url)
 Session = sessionmaker(bind=engine, expire_on_commit=False)
 
 
+def add_missing_columns(connection):
+    """create_all() makes new tables but never changes old ones, so add newer columns here."""
+    existing = {column["name"] for column in inspect(connection).get_columns("businesses")}
+    false = "FALSE" if connection.dialect.name == "postgresql" else "0"
+    for name, definition in {"live": "BOOLEAN NOT NULL DEFAULT " + false,
+                             "send_from_hour": "INTEGER NOT NULL DEFAULT 8",
+                             "send_to_hour": "INTEGER NOT NULL DEFAULT 20",
+                             "last_sent_at": "TIMESTAMP"}.items():
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE businesses ADD COLUMN {name} {definition}"))
+
+
 def init_db():
     from . import models  # noqa: F401
-    if engine.dialect.name == "postgresql":
-        # Web and worker may start together during the first deployment.
-        with engine.begin() as connection:
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            # Two copies of the app may start together; this lock lets one go first.
             connection.execute(text("SELECT pg_advisory_xact_lock(72491836)"))
-            Base.metadata.create_all(connection)
-    else:
-        Base.metadata.create_all(engine)
+        Base.metadata.create_all(connection)
+        add_missing_columns(connection)

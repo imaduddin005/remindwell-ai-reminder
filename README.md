@@ -1,64 +1,62 @@
-# Remindwell
+# Remindwell: AI reminder service
 
-A modular reminder service for importing customers, preparing English or Urdu emails, approving campaigns, scheduling sends and viewing results.
+A business uploads its customers and writes a short instruction. AI writes a different English or Urdu reminder for each customer. A person approves the emails, the service sends them on time, and a screen shows what happened to each one.
 
-## Start locally on Windows
+- **Live app:** https://remindwell-ai-reminder.vercel.app
+- **Understand the code, module by module:** [docs/LEARNING_GUIDE.md](docs/LEARNING_GUIDE.md)
+- **Report (what was built, left out and changed):** [docs/REPORT.md](docs/REPORT.md)
+- **Hosting:** [docs/HOSTING.md](docs/HOSTING.md)
 
-Install Python 3.12, then open PowerShell in this folder.
+## Use the live app
+
+1. Open the link and choose **Create account**. The invitation code is optional. Without it you are in practice mode: every step works, but no real email is sent.
+2. Open **Customers**. Upload the sample CSV from that page, or type one customer.
+3. Choose **Create campaign**, write an instruction such as "Warm and brief", and pick a send time.
+4. Read the emails. Edit or rewrite any of them, then choose **Approve and schedule**.
+5. Watch the results on the same screen, or export them to Excel.
+
+Emails are sent only during the hours in **Settings** (08:00 to 20:00 at first). Testing at night? Set them to 00:00 and 24:00.
+
+## Run it on your computer
+
+You need Python 3.12. In PowerShell, inside the project folder:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env
-.\.venv\Scripts\python.exe -m uvicorn remindwell.web:app --host 127.0.0.1 --port 8000 --no-access-log
+.\.venv\Scripts\python.exe -m uvicorn remindwell.web:app --port 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). Keep that terminal running. In a second PowerShell window, open the same folder and start the worker.
+Open http://localhost:8000. The database (SQLite) and the background worker start by themselves.
+
+On macOS or Linux, use `python3` and `.venv/bin/python` instead.
+
+### Turn on AI writing
+
+Create a free key at https://aistudio.google.com/apikey, put it in `.env` as `AI_API_KEY=...`, and restart. To use Claude or OpenAI instead, also set `AI_PROVIDER=claude` or `AI_PROVIDER=openai`.
+
+### Turn on real sending
+
+In `.env`, set `SEND_MODE=live`, `SMTP_USER` (your Gmail address) and `SMTP_PASSWORD` (a Gmail **app password**, not your normal password). Restart. Addresses at example.com are always simulated.
+
+## Run the tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m remindwell.worker
+.\.venv\Scripts\python.exe scripts\run_tests.py
 ```
 
-For macOS or Linux, use `python3 -m venv .venv` and `.venv/bin/python` in place of the Windows interpreter path. Run the same module commands from the project folder.
+The tests use a temporary database. They never contact an AI company or send an email.
 
-## Try the workflow
+## Customer file columns
 
-1. Create a business account. Choose the business timezone.
-2. Open Customers and download the sample CSV. Upload it and inspect the validation results.
-3. Create a campaign, choose the list and send time, and enter writing instructions.
-4. Wait for the worker to prepare drafts. Review or edit the messages, then approve.
-5. Open the campaign to see each result and export the CSV. Activity contains the action history.
+| Column | Needed | Example |
+| --- | --- | --- |
+| `email` | yes | amina@example.com |
+| `name` | yes | Amina Khan |
+| `reference` | this or `due_date` | INV-1001 |
+| `due_date` | this or `reference` | 2027-01-31 |
+| `amount`, `currency` | no, but together | 12500, PKR |
+| `language` | no, English if empty | en or ur |
 
-The default mode simulates sending. It creates records without sending email. Without an OpenAI key, the writer uses labelled templates. The business timezone controls the 08:00–20:00 sending window, so a campaign may wait until morning.
-
-## Configure integrations
-
-Copy `.env.example` to `.env` and edit it locally. Never commit the file.
-
-- Set `OPENAI_API_KEY` to enable AI writing. Customer names and email addresses are filled in locally. Keep personal data out of campaign instructions.
-- Real sending requires `SEND_MODE=live`, a verified Resend sending identity, `RESEND_API_KEY`, `MAIL_FROM`, `RESEND_WEBHOOK_SECRET` and a public HTTPS `PUBLIC_URL`. See [hosting and live setup](docs/HOSTING.md).
-- Local development defaults to SQLite. Set `DATABASE_URL` to use PostgreSQL. Production mode requires PostgreSQL, a strong `APP_SECRET` and a `SIGNUP_CODE`.
-
-## Test
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Tests use a temporary database and simulated sending. Live provider delivery and hosted deployment need separate verification.
-
-## Learn the project
-
-Read [the module-by-module learning guide](docs/LEARNING_GUIDE.md) for the architecture, file walkthrough and exercises. The [short report](docs/REPORT.md) explains decisions and deferred work.
-
-| Folder | Purpose |
-| --- | --- |
-| `remindwell/` | API, database models, security, importer, writer and worker |
-| `static/` | Browser screens, styling and sample customer file |
-| `tests/` | Automated workflow and safety tests |
-| `docs/` | Learning, hosting and implementation notes |
-| `render.yaml` | Free Render preview configuration |
-
-## Hosting status
-
-The [Vercel and Neon preview guide](docs/VERCEL_PREVIEW.md) describes a free-tier alternative when Render requests card verification. The preview uses a protected, scheduled worker endpoint. Free-tier limits apply and scheduling can be delayed. The [Render guide](docs/HOSTING.md) remains available for always-on hosting.
+CSV or Excel (.xlsx), up to 5 MB and 5,000 rows.

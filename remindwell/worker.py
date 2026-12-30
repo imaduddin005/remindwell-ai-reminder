@@ -1,59 +1,49 @@
+"""MODULE 6a - The always-running worker, used on your own computer.
+
+One loop writes emails and another sends them, so slow AI answers never delay sending.
+"""
 import logging
 import threading
-import time
 
 from .config import settings
 from .db import init_db
-from .work import recover, send_one, write_one
+from .work import recover, send_one, write_some
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("remindwell.worker")
 
 
-def write_loop(stop):
+def loop(stop, step, busy_wait):
     while not stop.is_set():
         try:
-            if not write_one():
-                stop.wait(max(settings.poll_seconds, 0.2))
+            worked = step()
+            stop.wait(busy_wait if worked else max(settings.poll_seconds, 0.2))
         except Exception as exc:
-            logging.error("Writing cycle failed: %s", type(exc).__name__)
+            # Only the error type is logged, because messages could contain customer data.
+            log.error("Worker step failed: %s", type(exc).__name__)
             stop.wait(3)
 
 
 def run(stop):
-    settings.validate()
     init_db()
-    writer = threading.Thread(target=write_loop, args=(stop,), daemon=True)
-    writer.start()
-    last_business = None
-    next_send = 0.0
-    next_recovery = 0.0
+    threads = [threading.Thread(target=loop, args=(stop, write_some, 0.1), daemon=True),
+               threading.Thread(target=loop, args=(stop, send_one, max(settings.send_interval, 0.1)), daemon=True)]
+    for thread in threads:
+        thread.start()
     while not stop.is_set():
         try:
-            if time.monotonic() >= next_recovery:
-                recover()
-                next_recovery = time.monotonic() + 30
-            sent = None
-            if time.monotonic() >= next_send:
-                sent = send_one(last_business)
-                if sent:
-                    last_business = sent
-                    next_send = time.monotonic() + max(settings.send_interval, 0.1)
-            if not sent:
-                stop.wait(max(settings.poll_seconds, 0.2))
+            recover()
         except Exception as exc:
-            # Avoid logging customer data, provider responses or credentials.
-            logging.error("Worker cycle failed: %s", type(exc).__name__)
-            stop.wait(3)
-    writer.join(timeout=2)
-
-
-def main():
-    stop = threading.Event()
-    try:
-        run(stop)
-    except KeyboardInterrupt:
-        stop.set()
+            log.error("Recovery failed: %s", type(exc).__name__)
+        stop.wait(30)
+    for thread in threads:
+        thread.join(timeout=2)
 
 
 if __name__ == "__main__":
-    main()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    settings.validate()
+    finished = threading.Event()
+    try:
+        run(finished)
+    except KeyboardInterrupt:
+        finished.set()

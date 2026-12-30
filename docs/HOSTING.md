@@ -1,64 +1,52 @@
-# Hosting Remindwell
+# Hosting
 
-## Recommended first preview
+## What runs where, and why
 
-Render hosts the web screen and API, with Render PostgreSQL holding persistent data. The included `render.yaml` describes a free preview with an embedded worker. It avoids maintaining a separate frontend deployment. Render’s free web services can spin down after inactivity and free PostgreSQL expires after 30 days. Scheduled work may be delayed while the service sleeps. Use synthetic data for this preview.
+| Part | Where | Why |
+| --- | --- | --- |
+| Screens and API | Vercel | Free, gives an HTTPS link, and publishes every push to `main` on GitHub |
+| Database | Neon PostgreSQL | Free with no expiry date. Render's free database is deleted after about a month |
+| Background work | Vercel Schedules, plus the open campaign page | A free host cannot keep a worker running. The schedule runs every 15 minutes, and an open campaign page asks for work every few seconds |
+| AI writing | Google Gemini | Has a free tier, and can be swapped for Claude or OpenAI with one setting |
+| Email | Gmail (SMTP) or Resend | Gmail needs no domain. Resend needs a domain but reports delivery and bounces |
 
-The Blueprint requires a Git repository connected to your Render account. No repository or Render account is configured by this project. Review the proposed resources and plans in Render before applying them.
+Render was the other candidate. Its free web service sleeps after 15 minutes without visitors, which would also stop its worker.
 
-1. Put the project files in a private Git repository. Exclude `.env`, `.venv`, databases and any customer files. The included `.gitignore` covers common local files.
-2. Sign in to Render and connect the repository. Create a Blueprint from `render.yaml`.
-3. Review the free plans and create the resources. Leave `SEND_MODE=simulation`. An OpenAI API key is optional. With no key the app uses templates.
-4. Open the web service’s HTTPS URL after deployment. In Render’s environment settings, find the generated `SIGNUP_CODE`. Use it to create your business account. Keep the code private.
-5. Check `/health`, import the sample CSV and run the workflow. The Render URL is the link to share with authorized users.
+## Settings in Vercel
 
-Render automatically provides the web service’s public URL. If using a custom domain, set `PUBLIC_URL` to its HTTPS origin and ensure all services use the same value.
+Project → Settings → Environment Variables → Production. **Redeploy after changing any of them.**
 
-## Reliable hosting for real use
-
-For continuous scheduling, select paid always-on web and background worker services and a paid PostgreSQL instance. This creates recurring costs. Review current prices in Render before committing. Use a separate staging environment and restrict database public access.
-
-Use the same source repository for both services. The web start command is
-
-```text
-uvicorn remindwell.web:app --host 0.0.0.0 --port $PORT --no-access-log
-```
-
-The worker start command is
-
-```text
-python -m remindwell.worker
-```
-
-Set these values identically in both services where applicable.
-
-| Variable | Value |
+| Name | Value |
 | --- | --- |
 | `APP_ENV` | `production` |
-| `DATABASE_URL` | Private PostgreSQL connection URL |
-| `APP_SECRET` | Same random secret of at least 32 characters |
-| `SIGNUP_CODE` | Same private invitation code |
-| `PUBLIC_URL` | Full public HTTPS web origin |
-| `EMBEDDED_WORKER` | `false` |
-| `SEND_MODE` | `simulation` until live setup is complete |
-| `OPENAI_API_KEY` | Optional server-side API key |
-| `OPENAI_MODEL` | Model available to your account |
-| `SEND_INTERVAL_SECONDS` | Start at `1` and respect provider limits |
+| `SERVERLESS` | `true` |
+| `DATABASE_URL` | Added by the Neon integration |
+| `APP_SECRET` | 32+ random characters. Changing it signs everyone out and breaks old unsubscribe links |
+| `CRON_SECRET` | A different 32+ random characters |
+| `SIGNUP_CODE` | The invitation code that unlocks real sending |
+| `PUBLIC_URL` | `https://remindwell-ai-reminder.vercel.app` |
+| `AI_PROVIDER` | `gemini`, `claude` or `openai` |
+| `AI_API_KEY` | The key from that company |
+| `SEND_MODE` | `simulation`, or `live` for real email |
+| `SMTP_USER`, `SMTP_PASSWORD` | Gmail address and app password, when `SEND_MODE=live` |
 
-Run exactly one sending worker for this version. The database claims protect jobs, while the sending interval is per worker. A separate shared rate limiter is needed before running multiple senders.
+Create random values with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-## Enable real delivery
+For Resend instead of Gmail, set `RESEND_API_KEY`, `MAIL_FROM` and `RESEND_WEBHOOK_SECRET`, and add a webhook to `/webhooks/resend` for the sent, delivered, bounced and complained events.
 
-1. Create a Resend account and verify a sending domain. Configure the DNS records requested by the provider.
-2. In Resend, configure a webhook pointing to `https://YOUR-APP/webhooks/resend`. Select sent, delivered, bounced and complained events.
-3. Store `RESEND_API_KEY`, `MAIL_FROM` and `RESEND_WEBHOOK_SECRET` in the hosting environment. `MAIL_FROM` must use the verified identity. Keep these secrets out of source control.
-4. Set `PUBLIC_URL` to the actual HTTPS origin. Set `SEND_MODE=live` on both services and restart them. Test with an address you control and verify the unsubscribe link and webhook result.
-5. Review the sending domain, consent, provider limits, monitoring and backup settings before inviting real businesses.
+## Limits to know
 
-See the official [Render deployment guide](https://render.com/docs/deploy-fastapi), [Render free limits](https://render.com/docs/free), [Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests), and [OpenAI structured outputs](https://platform.openai.com/docs/guides/structured-outputs).
+- With no campaign page open, work can start up to about 30 minutes late: the schedule runs every 15 minutes and Vercel may delay a run by up to 15 more.
+- Work is done in short turns, one at a time for all businesses. This suits a demo and small businesses, not the million emails a day in the design.
+- Gmail limits how many emails an account may send in a day (about 500). The app allows each business 100.
+- On the free tier, Google may use the text sent to it to improve its products. The app sends no customer details, but the business's own instruction is sent, so keep private information out of it.
+- To grow: run `python -m remindwell.worker` on an always-on server against the same database, and turn the schedule off.
 
-## Operational limits
+## If something is wrong
 
-The initial schema is created automatically. Future schema changes require a reviewed migration process before deployment. Do not point a new version at a live database without a backup and migration plan.
-
-If an email is `unknown`, check the provider dashboard. This version allows closing the record without resending. An event received before the provider ID is saved is retained and applied after the ID is saved. A crash before the provider ID is saved may require manual investigation.
+| What you see | What to check |
+| --- | --- |
+| "template (AI text unavailable)" | The AI key or its limit. The Vercel log shows the code: 401 or 403 is a wrong key, 429 is a reached limit, 404 is a wrong model name |
+| "The mail account refused the login" | `SMTP_PASSWORD` must be an app password, and 2-Step Verification must be on |
+| Emails stay "ready" after approval | Sending hours in Settings, "Pause all sending" in Activity, or the send time |
+| The site shows an error after a deploy | A missing setting. The Vercel log names it |

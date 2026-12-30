@@ -1,21 +1,30 @@
+"""MODULE 5b - The job engine: create one job per customer, write the emails, send them, record results.
+
+A job moves through these states:
+  pending -> generating -> ready -> sending -> accepted -> delivered
+Side states: retry, simulated, failed, unknown, bounced, complained, skipped, closed.
+Each step is saved in the database before the next begins, so a crash never loses a job.
+"""
 import hashlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import httpx
-from sqlalchemy import and_, case, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
+from . import mailer, writer
 from .config import settings
 from .db import Session, now
-from .models import Attempt, Block, Business, Campaign, Customer, Job, MailEvent, Upload
-from .security import unsubscribe_token
-from .writer import generate, render
+from .models import Attempt, Audit, Block, Business, Campaign, Customer, Job, MailEvent, User
 
 TERMINAL = {"simulated", "accepted", "delivered", "bounced", "complained", "failed", "unknown", "skipped", "closed"}
+RETRY_MINUTES = [1, 5, 15, 60]
 
+
+# ---------- 1. Creating jobs ----------
 
 def reminder_key(customer, kind, send_at, zone):
+    """A fingerprint of one reminder. The database refuses a second job with the same one."""
     identity = ("ref:" + customer.reference.casefold()) if customer.reference else (
         "name:" + customer.name.casefold() + "|" + customer.due_date)
     day = send_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).date().isoformat()
@@ -30,38 +39,44 @@ def create_campaign(db, business, upload, data):
     db.add(campaign)
     db.flush()
     blocked = set(db.scalars(select(Block.email).where(Block.business_id == business.id)))
-    customers = db.scalars(select(Customer).where(Customer.upload_id == upload.id, Customer.error == "").order_by(Customer.row_number))
+    customers = db.scalars(select(Customer).where(Customer.upload_id == upload.id, Customer.error == "")
+                           .order_by(Customer.row_number)).all()
+    keys = {c.id: reminder_key(c, data.kind, data.send_at, business.timezone) for c in customers}
+    used, everything = set(), list(keys.values())
+    for start in range(0, len(everything), 500):
+        used.update(db.scalars(select(Job.reminder_key).where(
+            Job.business_id == business.id, Job.reminder_key.in_(everything[start:start + 500]))))
     for customer in customers:
-        key = reminder_key(customer, data.kind, data.send_at, business.timezone)
-        job = Job(business_id=business.id, campaign_id=campaign.id, customer_id=customer.id,
-                  reminder_key=key, state="pending")
+        key, state, reason = keys[customer.id], "pending", ""
         if customer.email in blocked:
-            job.reminder_key, job.state, job.reason = None, "skipped", "Address is blocked"
-            db.add(job)
-            continue
-        try:
-            with db.begin_nested():
-                db.add(job)
-                db.flush()
-        except IntegrityError:
-            db.add(Job(business_id=business.id, campaign_id=campaign.id, customer_id=customer.id,
-                       state="skipped", reason="Duplicate reminder for this date"))
+            key, state, reason = None, "skipped", "Address is blocked"
+        elif key in used:
+            key, state, reason = None, "skipped", "This reminder already exists for this date"
+        else:
+            used.add(key)
+        # If two campaigns are created at the same instant, the unique rule in the database stops the second.
+        db.add(Job(business_id=business.id, campaign_id=campaign.id, customer_id=customer.id,
+                   reminder_key=key, state=state, reason=reason))
     db.flush()
     refresh_campaign(db, campaign.id)
     return campaign
 
 
 def refresh_campaign(db, campaign_id):
+    """Move the campaign forward when all of its jobs are written, or all are finished."""
     campaign = db.get(Campaign, campaign_id)
     db.flush()
     states = set(db.scalars(select(Job.state).where(Job.campaign_id == campaign_id).distinct()))
     if campaign.status == "writing" and not states.intersection({"pending", "generating"}):
-        campaign.status = "waiting_approval"
+        campaign.status = "done" if states.issubset(TERMINAL) else "waiting_approval"
     if campaign.status == "scheduled" and states and states.issubset(TERMINAL):
         campaign.status = "done"
 
 
+# ---------- 2. Recovering after a crash ----------
+
 def recover():
+    """A stopped writer is safe to repeat. A stopped send is not, so it becomes 'unknown'."""
     with Session.begin() as db:
         stamp = now()
         db.execute(update(Job).where(Job.state == "generating", Job.lease_until < stamp)
@@ -75,161 +90,179 @@ def recover():
             refresh_campaign(db, job.campaign_id)
 
 
-def claim_write(business_id=None, campaign_id=None):
+# ---------- 3. Writing emails ----------
+
+def ai_allowed(db, business_id):
+    """Each business has a daily AI budget, counting first drafts and rewrites."""
+    since = now() - timedelta(days=1)
+    written = db.scalar(select(func.count(Job.id)).where(
+        Job.business_id == business_id, Job.created_at >= since, Job.writer.like("ai:%"))) or 0
+    rewrites = db.scalar(select(func.count(Audit.id)).where(
+        Audit.business_id == business_id, Audit.created_at >= since, Audit.action == "rewrite_draft")) or 0
+    return written + rewrites < settings.ai_daily_limit
+
+
+def claim_write(business_id=None):
+    """Reserve up to five unwritten jobs from one campaign, so no other worker takes them."""
     with Session.begin() as db:
-        query = select(Job).join(Campaign, Job.campaign_id == Campaign.id).where(Job.state == "pending", Campaign.status == "writing")
+        query = (select(Job).join(Campaign, Job.campaign_id == Campaign.id)
+                 .where(Job.state == "pending", Campaign.status == "writing"))
         if business_id:
             query = query.where(Job.business_id == business_id)
-        if campaign_id:
-            query = query.where(Job.campaign_id == campaign_id)
-        job = db.scalar(query
-                        .order_by(Job.created_at, Job.id).limit(1).with_for_update(skip_locked=True, of=Job))
-        if not job:
+        first = db.scalar(query.order_by(Job.created_at, Job.id).limit(1))
+        if not first:
             return None
-        # Conditional update also protects SQLite, which has no row locks.
-        result = db.execute(update(Job).where(Job.id == job.id, Job.state == "pending")
-                            .values(state="generating", lease_until=now() + timedelta(minutes=5)))
-        if result.rowcount != 1:
+        ids = db.scalars(query.with_only_columns(Job.id).where(Job.campaign_id == first.campaign_id)
+                         .order_by(Job.created_at, Job.id).limit(writer.BATCH_SIZE)
+                         .with_for_update(skip_locked=True, of=Job)).all()
+        # The state check in this UPDATE protects SQLite too, which has no row locks.
+        claimed = [i for i in ids if db.execute(
+            update(Job).where(Job.id == i, Job.state == "pending")
+            .values(state="generating", lease_until=now() + timedelta(minutes=5))).rowcount == 1]
+        if not claimed:
             return None
-        campaign = db.get(Campaign, job.campaign_id)
-        customer = db.get(Customer, job.customer_id)
-        return job.id, campaign.kind, customer.language, campaign.instruction
+        campaign = db.get(Campaign, first.campaign_id)
+        business = db.get(Business, campaign.business_id)
+        rows = db.execute(select(Job.id, Customer).join(Customer, Job.customer_id == Customer.id)
+                          .where(Job.id.in_(claimed)).order_by(Customer.row_number)).all()
+        items = [{"language": customer.language, "variant": customer.row_number,
+                  "situation": writer.situation(campaign.kind, customer.due_date, campaign.send_at, business.timezone)}
+                 for _, customer in rows]
+        return [job_id for job_id, _ in rows], campaign.kind, campaign.instruction, items, ai_allowed(db, business.id)
 
 
-def write_one(business_id=None, campaign_id=None):
-    claim = claim_write(business_id, campaign_id)
+def write_some(business_id=None):
+    """Write one small batch. Returns how many emails were written."""
+    claim = claim_write(business_id)
     if not claim:
-        return False
-    job_id, kind, language, instruction = claim
-    subject, body, writer = generate(kind, language, instruction, int(job_id[:4], 16))
+        return 0
+    job_ids, kind, instruction, items, use_ai = claim
+    drafts = writer.write_batch(kind, instruction, items, use_ai)
     with Session.begin() as db:
-        job = db.get(Job, job_id)
-        if job.state == "generating":
+        campaign = None
+        for job_id, (subject, body, written_by) in zip(job_ids, drafts):
+            job = db.get(Job, job_id)
             campaign = db.get(Campaign, job.campaign_id)
-            customer = db.get(Customer, job.customer_id)
-            job.subject, job.body = render(subject, body, customer)
-            job.writer, job.state, job.lease_until = writer, "ready", None
-            if campaign.status == "cancelled":
-                job.state, job.reason = "skipped", "Campaign cancelled"
-            refresh_campaign(db, campaign.id)
-    return True
+            if job.state != "generating":  # cancelled or marked paid while the AI was writing
+                continue
+            job.subject, job.body = writer.render(subject, body, db.get(Customer, job.customer_id))
+            job.writer, job.state, job.reason, job.lease_until = written_by, "ready", "", None
+        refresh_campaign(db, campaign.id)
+    return len(job_ids)
 
 
-def allowed_time(stamp, zone):
-    local = stamp.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone))
-    if 8 <= local.hour < 20:
+# ---------- 4. Sending ----------
+
+def day_start(stamp, zone, days=0, hour=0):
+    """Midnight (plus an hour) in the business's time zone, returned as UTC."""
+    local_day = stamp.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).date() + timedelta(days=days)
+    local = datetime(local_day.year, local_day.month, local_day.day, hour, tzinfo=ZoneInfo(zone))
+    return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def allowed_time(stamp, business):
+    """Return the same time if sending is allowed now, otherwise the next allowed time."""
+    hour = stamp.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(business.timezone)).hour
+    if business.send_from_hour <= hour < business.send_to_hour:
         return stamp
-    day = local.date() + timedelta(days=1 if local.hour >= 20 else 0)
-    next_local = datetime.combine(day, datetime.min.time(), ZoneInfo(zone)).replace(hour=8)
-    return next_local.astimezone(timezone.utc).replace(tzinfo=None)
+    return day_start(stamp, business.timezone, 1 if hour >= business.send_to_hour else 0, business.send_from_hour)
 
 
-def next_day(stamp, zone):
-    local = stamp.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone))
-    next_local = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), ZoneInfo(zone)).replace(hour=8)
-    return next_local.astimezone(timezone.utc).replace(tzinfo=None)
+def postpone(db, business_id, until, reason):
+    """Move all due jobs of a business to a later time in one step."""
+    db.execute(update(Job).where(Job.business_id == business_id, Job.state.in_(["ready", "retry"]), Job.next_at <= now(),
+                                 Job.campaign_id.in_(select(Campaign.id).where(Campaign.status == "scheduled")))
+               .values(next_at=until, reason=reason).execution_options(synchronize_session=False))
 
 
-def claim_send(last_business=None):
+def claim_send(business_id=None):
+    """Pick the next email and save 'sending' BEFORE contacting the provider."""
     with Session.begin() as db:
         stamp = now()
         query = (select(Job).join(Campaign, Job.campaign_id == Campaign.id).join(Business, Job.business_id == Business.id)
                  .where(Job.state.in_(["ready", "retry"]), Job.next_at <= stamp, Campaign.status == "scheduled",
-                        Campaign.send_at <= stamp, Business.paused == False)
-                 .order_by(case((Job.business_id == last_business, 1), else_=0), Campaign.send_at, Job.id)
-                 .limit(1).with_for_update(skip_locked=True, of=Job))
-        job = db.scalar(query)
+                        Campaign.send_at <= stamp, Business.paused.is_(False)))
+        if business_id:
+            query = query.where(Job.business_id == business_id)
+        # Fair turns: the business that was served longest ago goes first.
+        job = db.scalar(query.order_by(func.coalesce(Business.last_sent_at, datetime(2000, 1, 1)), Campaign.send_at, Job.id)
+                        .limit(1).with_for_update(skip_locked=True, of=Job))
         if not job:
             return None
         business = db.scalar(select(Business).where(Business.id == job.business_id).with_for_update())
         campaign = db.get(Campaign, job.campaign_id)
         customer = db.get(Customer, job.customer_id)
-        block = db.scalar(select(Block.id).where(Block.business_id == business.id, Block.email == customer.email))
-        if campaign.expires_at <= stamp or block:
-            job.state, job.reason = "skipped", "Expired" if campaign.expires_at <= stamp else "Address is blocked"
+        blocked = db.scalar(select(Block.id).where(Block.business_id == business.id, Block.email == customer.email))
+        if blocked or campaign.expires_at <= stamp:
+            job.state, job.reason = "skipped", "Address is blocked" if blocked else "Expired before it could be sent"
             refresh_campaign(db, campaign.id)
-            return ("deferred", business.id)
-        permitted = allowed_time(stamp, business.timezone)
+            return "nothing sent"
+        permitted = allowed_time(stamp, business)
         if permitted > stamp:
-            job.next_at = permitted
-            return ("deferred", business.id)
-        local = stamp.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(business.timezone))
-        start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
-        count = db.scalar(select(func.count(Attempt.id)).join(Job, Attempt.job_id == Job.id)
-                          .where(Job.business_id == business.id, Attempt.created_at >= start)) or 0
-        if count >= business.daily_limit:
-            job.next_at = next_day(stamp, business.timezone)
-            return ("deferred", business.id)
+            postpone(db, business.id, permitted, "Waiting for the sending hours set in Settings")
+            return "nothing sent"
+        used = db.scalar(select(func.count(Attempt.id)).join(Job, Attempt.job_id == Job.id).where(
+            Job.business_id == business.id, Attempt.created_at >= day_start(stamp, business.timezone))) or 0
+        if used >= business.daily_limit:
+            postpone(db, business.id, day_start(stamp, business.timezone, 1, business.send_from_hour),
+                     "Daily limit reached; continues tomorrow")
+            return "nothing sent"
         changed = db.execute(update(Job).where(Job.id == job.id, Job.state.in_(["ready", "retry"]))
                              .values(state="sending", lease_until=stamp + timedelta(minutes=5),
                                      attempt_count=Job.attempt_count + 1))
         if changed.rowcount != 1:
             return None
         db.refresh(job)
+        business.last_sent_at = stamp
         db.add(Attempt(job_id=job.id, number=job.attempt_count))
-        return ("send", business.id, job.id, customer.email, job.subject, job.body, job.attempt_count)
+        owner = db.scalar(select(User.email).where(User.business_id == business.id).order_by(User.created_at).limit(1))
+        return {"job_id": job.id, "attempt": job.attempt_count, "live": business.live, "business": business.name,
+                "reply_to": owner, "email": customer.email, "language": customer.language,
+                "subject": job.subject, "body": job.body}
 
 
-def provider_send(job_id, email, subject, body):
-    if settings.send_mode == "simulation":
-        return "simulated", "sim-" + job_id, "Simulation only; no email was sent"
-    link = settings.public_url + "/unsubscribe/" + unsubscribe_token(job_id)
-    try:
-        response = httpx.post("https://api.resend.com/emails", timeout=10 if settings.serverless else 30,
-            headers={"Authorization": "Bearer " + settings.resend_key, "Idempotency-Key": "remindwell/" + job_id},
-            json={"from": settings.mail_from, "to": [email], "subject": subject,
-                  "headers": {"List-Unsubscribe": "<" + link + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
-                  "text": body + "\n\nUnsubscribe / مزید یاد دہانیاں بند کریں: " + link})
-        if response.status_code == 429:
-            return "retry", None, "Provider rate limit"
-        if 400 <= response.status_code < 500:
-            return "failed", None, "Provider rejected the request (HTTP " + str(response.status_code) + ")"
-        if response.status_code >= 500:
-            return "unknown", None, "Provider error; acceptance is uncertain"
-        provider_id = response.json().get("id")
-        if not provider_id:
-            return "unknown", None, "Provider response did not contain an ID"
-        return "accepted", provider_id, "Accepted by provider; delivery not yet confirmed"
-    except (httpx.HTTPError, ValueError):
-        return "unknown", None, "Network or response error; acceptance is uncertain"
-
-
-def send_one(last_business=None):
-    claim = claim_send(last_business)
-    if not claim:
-        return None
-    if claim[0] == "deferred":
-        return claim[1]
-    _, business_id, job_id, email, subject, body, attempt_no = claim
-    # A pause or unsubscribe may have occurred after the claim committed.
+def stopped_since_claim(job_id, email):
+    """Someone may have pressed pause or unsubscribed a moment ago, so look once more before sending."""
     with Session.begin() as db:
         job = db.get(Job, job_id)
         campaign = db.get(Campaign, job.campaign_id)
-        business = db.get(Business, business_id)
-        blocked = db.scalar(select(Block.id).where(Block.business_id == business_id, Block.email == email))
-        if campaign.status != "scheduled" or business.paused or blocked or campaign.expires_at <= now():
-            job.state = "skipped" if blocked or campaign.status == "cancelled" or campaign.expires_at <= now() else "ready"
-            job.reason, job.lease_until = "Stopped before sending", None
-            attempt = db.scalar(select(Attempt).where(Attempt.job_id == job_id, Attempt.number == attempt_no))
-            attempt.outcome, attempt.finished_at = "not_sent", now()
-            refresh_campaign(db, campaign.id)
-            return business_id
-    state, provider_id, reason = provider_send(job_id, email, subject, body)
+        blocked = db.scalar(select(Block.id).where(Block.business_id == job.business_id, Block.email == email))
+        if campaign.status == "scheduled" and not db.get(Business, job.business_id).paused and not blocked:
+            return False
+        job.state = "skipped" if blocked or campaign.status == "cancelled" else "ready"
+        job.reason, job.lease_until = "Stopped before sending", None
+        attempt = db.scalar(select(Attempt).where(Attempt.job_id == job_id, Attempt.number == job.attempt_count))
+        attempt.outcome, attempt.finished_at = "not_sent", now()
+        refresh_campaign(db, campaign.id)
+        return True
+
+
+def send_one(business_id=None):
+    """Send one email. Returns None when there is nothing to do."""
+    claim = claim_send(business_id)
+    if not isinstance(claim, dict):
+        return claim
+    if stopped_since_claim(claim["job_id"], claim["email"]):
+        return "nothing sent"
+    state, provider_id, reason = mailer.send(**claim)
     with Session.begin() as db:
-        job = db.get(Job, job_id)
-        attempt = db.scalar(select(Attempt).where(Attempt.job_id == job_id, Attempt.number == attempt_no))
-        if state == "retry":
-            if attempt_no >= 5:
-                state, reason = "failed", "Provider rate limit persisted for five attempts"
-            else:
-                job.next_at = now() + timedelta(minutes=[1, 5, 15, 60][attempt_no - 1])
-        job.state, job.provider_id, job.reason, job.lease_until = state, provider_id, reason, None
+        job = db.get(Job, claim["job_id"])
+        attempt = db.scalar(select(Attempt).where(Attempt.job_id == job.id, Attempt.number == claim["attempt"]))
         attempt.outcome, attempt.finished_at = state, now()
+        if state == "retry":
+            if claim["attempt"] > len(RETRY_MINUTES):
+                state, reason = "failed", f"Gave up after {claim['attempt']} attempts. {reason}"
+            else:
+                job.next_at = now() + timedelta(minutes=RETRY_MINUTES[claim["attempt"] - 1])
+        job.state, job.provider_id, job.reason, job.lease_until = state, provider_id, reason, None
         if provider_id:
+            db.flush()
             apply_events(db, job)
         refresh_campaign(db, job.campaign_id)
-    return business_id
+    return "sent"
 
+
+# ---------- 5. Results that arrive later ----------
 
 def add_block(db, business_id, email, reason):
     existing = db.scalar(select(Block).where(Block.business_id == business_id, Block.email == email))
