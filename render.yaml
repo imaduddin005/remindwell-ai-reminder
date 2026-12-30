@@ -1,0 +1,34 @@
+# Free preview. Review the hosting guide before using with real customers.
+services:
+  - type: web
+    name: remindwell-preview
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn remindwell.web:app --host 0.0.0.0 --port $PORT --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: APP_ENV
+        value: production
+      - key: APP_SECRET
+        generateValue: true
+      - key: SIGNUP_CODE
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: remindwell-preview-db
+          property: connectionString
+      - key: EMBEDDED_WORKER
+        value: "true"
+      - key: SEND_MODE
+        value: simulation
+      - key: OPENAI_API_KEY
+        sync: false
+databases:
+  - name: remindwell-preview-db
+    plan: free
+    region: oregon
+    ipAllowList: []

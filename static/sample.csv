@@ -1,0 +1,3 @@
+email,name,reference,due_date,amount,currency,language
+amina@example.com,Amina Khan,INV-1001,2027-01-15,125.00,USD,en
+hamza@example.com,Hamza Ali,INV-1002,2027-01-18,85.00,USD,ur
