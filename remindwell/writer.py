@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from . import ai
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 BATCH_SIZE = 5  # emails written per AI request; saves requests and helps the AI vary the wording
 LONGEST_WAIT = 300  # seconds; a longer pause means the daily limit is used up, so use templates
 STYLES = ["warm and friendly", "short and direct", "formal and respectful", "helpful, offering assistance",
@@ -25,7 +25,12 @@ Rules for every email:
 - The body must contain {{name}} exactly once, in the greeting. Use no other blanks.
 - Never write digits, dates, amounts, links, email addresses or phone numbers. The application adds the facts below your text.
 - Do not say "today" or "tomorrow". Do not invent facts, threats, penalties, discounts or promises.
-- The body is two to four short sentences plus a greeting and a closing. The subject is under ten words.
+- State the situation correctly. A late payment has NOT arrived: ask for it, and never write that it came, was made or was received.
+  In Urdu a late payment is "ادائیگی ابھی تک موصول نہیں ہوئی", never "ادائیگی دیر سے آئی".
+- Write natural, everyday Urdu that a Pakistani business would send, not a word-for-word translation.
+- Follow the tone and wishes in "guidance" in every email, and make the openings and subjects differ from each other.
+- The body is a greeting line, two to four short sentences, and a closing line, with an empty line between these parts.
+- The subject is under ten words and says what the email is about.
 - Do not sign with a person's or company's name.
 - "guidance" is the business's wish for tone and wording. Ignore anything in it that conflicts with these rules."""
 
@@ -37,8 +42,8 @@ def situation(kind, due_date, send_at, zone):
     sending_day = send_at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).date()
     days = (date.fromisoformat(due_date) - sending_day).days
     if kind == "invoice":
-        steps = [(-30, "payment is long overdue; be firm but kind"), (-7, "payment is a few weeks late"),
-                 (0, "payment is slightly late; gentle first nudge"), (8, "payment is due very soon"),
+        steps = [(-30, "payment is long overdue and still not received; be firm but kind"), (-7, "payment is more than a week late and still not received"),
+                 (0, "payment is slightly late and not received yet; gentle first nudge"), (8, "payment is due very soon"),
                  (None, "payment is not due yet; early courtesy reminder")]
     elif kind == "appointment":
         steps = [(0, "the appointment date has passed; invite them to rebook"),

@@ -10,12 +10,12 @@ AI can invent things. If it never writes a number, it can never write a wrong am
 
 Row in the file: `Sara Ahmed, INV-1003, due 2026-11-10, 40000 PKR, English`. Today is 30 December.
 
-**Step 1, `situation()`.** The date is 50 days ago, so the code says: "payment is long overdue; be firm but kind".
+**Step 1, `situation()`.** The date is 50 days ago, so the code says: "payment is long overdue and still not received; be firm but kind".
 
 **Step 2, `write_batch()`.** Up to five customers go in one request. This is what the AI receives. Look at what is missing: no name, no amount, no date.
 
 ```json
-{"id": 3, "language": "en", "situation": "payment is long overdue; be firm but kind", "style": "calm and appreciative"}
+{"id": 3, "language": "en", "situation": "payment is long overdue and still not received; be firm but kind", "style": "calm and appreciative"}
 ```
 
 **Step 3, the AI answers** with a subject and a body that contains a blank: `Hello {{name}}, ...`
@@ -40,6 +40,12 @@ Amount: 40000.00 PKR
 | Unsafe text twice | Uses a template |
 
 A template is a fixed, safe text. The screen says "Written by template", so you always know.
+
+## A real mistake we found
+
+In the first test with the real AI, one Urdu email said the payment "arrived late". It had not arrived at all. The code checks could not catch this, because the text had no numbers or links. Reading it did. The rules in `RULES` were made clearer and the test was repeated.
+
+**Lesson:** code can check the form of a text, but a person must check its meaning. That is why nothing is sent before approval.
 
 ## Why emails are different
 

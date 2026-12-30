@@ -43,4 +43,6 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 - 28 automated tests cover upload, AI text checks, privacy of the AI request, mail failures, retries, fair turns, sending hours, duplicates, separation of businesses and a 5,000-row list.
 - The full workflow was run in a browser against a PostgreSQL engine in the same mode as the online version.
 
+- Real emails were written by Groq on the live site and read by hand. This found an Urdu email that wrongly said a late payment had arrived, and the AI's instructions were corrected.
+
 Still to do before real use: a native Urdu speaker should review the emails, and privacy and email laws should be checked.
