@@ -140,6 +140,17 @@ def health(db=Depends(database)):
     return {"status": "ok"}
 
 
+@app.post("/internal/tick")
+def scheduled_tick(request: Request):
+    if not settings.serverless:
+        raise HTTPException(404, "Not found")
+    supplied = request.headers.get("authorization", "")
+    if not hmac.compare_digest(supplied, "Bearer " + settings.cron_secret):
+        raise HTTPException(401, "Unauthorized")
+    from .scheduled import run_tick
+    return run_tick()
+
+
 @app.post("/api/register")
 def register(data: Registration, request: Request, response: Response, db=Depends(database)):
     check_origin(request)
@@ -186,7 +197,8 @@ def me(request: Request, user=Depends(current_user), db=Depends(database)):
     business = db.get(Business, user.business_id)
     return {"email": user.email, "business": business.name, "timezone": business.timezone, "paused": business.paused,
             "daily_limit": business.daily_limit, "send_mode": settings.send_mode,
-            "ai_enabled": bool(settings.openai_key), "csrf": csrf(request.cookies["rw_session"])}
+            "ai_enabled": bool(settings.openai_key), "serverless": settings.serverless,
+            "csrf": csrf(request.cookies["rw_session"])}
 
 
 def owned(db, model, ident, business_id):

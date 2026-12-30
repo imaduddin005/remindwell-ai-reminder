@@ -61,4 +61,4 @@ Read [the module-by-module learning guide](docs/LEARNING_GUIDE.md) for the archi
 
 ## Hosting status
 
-The Render configuration is ready to use. A public URL has not been created because this workspace has no connected hosting account or Git repository. Follow [the hosting guide](docs/HOSTING.md) to publish the preview. A free preview can sleep and its database expires after 30 days. Use paid always-on services and a persistent database for continuous scheduling.
+The [Vercel and Supabase preview guide](docs/VERCEL_PREVIEW.md) describes a free-tier alternative when Render requests card verification. The preview uses a protected, scheduled worker endpoint. Free-tier limits apply and scheduling can be delayed. The [Render guide](docs/HOSTING.md) remains available for always-on hosting.

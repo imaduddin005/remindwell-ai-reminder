@@ -54,7 +54,7 @@ def generate(kind, language, instruction, variant=0):
                     {"role": "user", "content": json.dumps({"type": kind, "language": language,
                      "guidance": instruction, "style_variation": variant % 4}, ensure_ascii=False)}],
                     "text": {"format": {"type": "json_schema", "name": "reminder", "strict": True, "schema": SCHEMA}},
-                    "max_output_tokens": 700}, timeout=35)
+                    "max_output_tokens": 700}, timeout=8 if settings.serverless else 35)
                 response.raise_for_status()
                 data = response.json()
                 parts = [part["text"] for item in data.get("output", []) if item.get("type") == "message"

@@ -180,6 +180,18 @@ class ServiceTests(unittest.TestCase):
             self.post("/api/business/resume")
             self.assertIsNotNone(work.send_one())
 
+    def test_scheduled_worker_lease(self):
+        from remindwell.scheduled import acquire, run_tick
+        from remindwell.models import WorkerLease
+        owner = acquire()
+        self.assertIsNotNone(owner)
+        self.assertIsNone(acquire())
+        self.assertEqual(run_tick(), {"busy": True})
+        with Session.begin() as db:
+            db.get(WorkerLease, "scheduled").expires_at = now() - timedelta(seconds=1)
+        self.assertEqual(run_tick(), {"written": 0, "processed": 0})
+        self.assertIsNotNone(acquire())
+
 
 if __name__ == "__main__":
     unittest.main()

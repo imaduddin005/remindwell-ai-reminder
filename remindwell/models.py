@@ -121,5 +121,12 @@ class Audit(Record, Base):
     target: Mapped[str] = mapped_column(String(80), default="")
 
 
+class WorkerLease(Base):
+    __tablename__ = "worker_leases"
+    name: Mapped[str] = mapped_column(String(50), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(32))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 def audit(db, business_id, actor_id, action, target=""):
     db.add(Audit(business_id=business_id, actor_id=actor_id, action=action, target=target))

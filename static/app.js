@@ -88,6 +88,7 @@ async function overview(){
   return '<section class="banner"><div class="stack"><span class="eyebrow">Reminder workspace</span><h1>Overview</h1>'+
     '<p>Manage customer lists and review reminders before they go out.</p></div>'+btn(icon('plus')+' New campaign','go-new')+'</section>'+
     (state.me.send_mode==='simulation'?'<div class="notice warn">Simulation is active. Sending records are simulated and no email is delivered.</div><br>':'')+
+    (state.me.serverless?'<div class="notice">Preview hosting checks the queue about once a minute. Drafts and results may take a few minutes to appear.</div><br>':'')+
     (state.me.paused?'<div class="notice warn">All sending is paused for this business. '+btn('Resume sending','business-resume','','btn secondary tiny')+'</div><br>':'')+
     '<div class="metrics">'+metrics.map(([label,n])=>'<div class="metric"><span class="small">'+label+'</span><strong>'+n+'</strong></div>').join('')+'</div>'+
     '<section class="panel"><div class="panel-head"><h2>Recent campaigns</h2><a href="#campaigns">View all</a></div>'+campaignTable(items.slice(0,8))+'</section>'+

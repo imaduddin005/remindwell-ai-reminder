@@ -171,7 +171,7 @@ def provider_send(job_id, email, subject, body):
         return "simulated", "sim-" + job_id, "Simulation only; no email was sent"
     link = settings.public_url + "/unsubscribe/" + unsubscribe_token(job_id)
     try:
-        response = httpx.post("https://api.resend.com/emails", timeout=30,
+        response = httpx.post("https://api.resend.com/emails", timeout=10 if settings.serverless else 30,
             headers={"Authorization": "Bearer " + settings.resend_key, "Idempotency-Key": "remindwell/" + job_id},
             json={"from": settings.mail_from, "to": [email], "subject": subject,
                   "headers": {"List-Unsubscribe": "<" + link + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
