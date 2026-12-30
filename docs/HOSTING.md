@@ -8,7 +8,7 @@
 | Database | Neon PostgreSQL | Free with no expiry date. Render's free database is deleted after about a month |
 | Background work | Vercel Schedules, plus the open campaign page | A free host cannot keep a worker running. The schedule runs every 15 minutes, and an open campaign page asks for work every few seconds |
 | AI writing | Groq (model `openai/gpt-oss-120b`) | Has a free plan, and can be swapped for Gemini, Claude or OpenAI with one setting |
-| Email | Gmail (SMTP) or Resend | Gmail needs no domain. Resend needs a domain but reports delivery and bounces |
+| Email | Gmail (SMTP) or Resend | Built, but not switched on online yet. Gmail needs no domain. Resend needs a domain but reports delivery and bounces |
 
 Render was the other candidate. Its free web service sleeps after 15 minutes without visitors, which would also stop its worker.
 

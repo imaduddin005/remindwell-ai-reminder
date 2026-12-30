@@ -3,6 +3,9 @@
 **Is every email really written by AI?**
 Yes, when a key is set and the AI answers with safe text. Otherwise a template is used, and the screen says so.
 
+**Does the online app send real emails?**
+Not yet. It runs in practice mode: every step happens and is saved, but the last step is simulated. The code for Gmail and Resend is ready and was tested with pretend mail servers. It needs a mail account to be switched on.
+
 **What does the AI know about the customer?**
 Only the language, a style and a sentence such as "payment is slightly late". Never the name, email, amount or date.
 

@@ -26,7 +26,7 @@ The tests use a temporary database and pretend versions of the AI and the mail c
 | App | Vercel | Free, gives an HTTPS link |
 | Database | Neon | Free, and does not expire |
 | AI | Groq | Free plan, fast |
-| Email | Gmail | No domain needed |
+| Email | Gmail (built, not switched on yet) | No domain needed |
 | Code | GitHub | Keeps every version |
 
 **Why is the database not on Vercel?** Vercel starts and stops copies of the app all the time, and files saved there disappear. A database needs one permanent home.

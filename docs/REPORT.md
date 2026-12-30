@@ -24,7 +24,7 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 | --- | --- | --- |
 | AWS (Fargate, RDS) | Vercel and Neon | Free, quick to set up, and enough for a first version |
 | Always-running workers | Short turns, started by a schedule or an open page | Free hosting stops idle programs |
-| Amazon SES | Gmail or Resend, behind one function | SES starts restricted and needs a domain. Gmail works today |
+| Amazon SES | Gmail or Resend, behind one function | SES starts restricted and needs a domain. Gmail needs only an app password |
 | Overnight AI batches | Five emails per live request | Results in seconds, and fewer requests on a free plan |
 | One AI company | Groq by default; Gemini, Claude or OpenAI by one setting | All four accept the same request format |
 | Files kept in S3 | Rows saved in the database, file not kept | One less system and less private data stored |
@@ -33,6 +33,7 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 
 ## What I left out, and why
 
+- **Real email delivery is built but not switched on.** The online app runs in practice mode: it does every step and records the result, but the last step is simulated. The Gmail and Resend code was tested only with pretend mail servers, so no real email has been sent yet. Switching it on needs a mail account and three settings, listed in [HOSTING.md](HOSTING.md).
 - **Staff roles, billing, each business's own sending domain:** not needed to prove the main idea.
 - **Booking check and the 200-business scale:** needs paid servers and a load test. I have not shown that this version reaches the design's volume targets.
 - **Payment links:** a wrong or fake link is dangerous before businesses are verified.
@@ -45,4 +46,4 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 
 - Real emails were written by Groq on the live site and read by hand. This found an Urdu email that wrongly said a late payment had arrived, and the AI's instructions were corrected.
 
-Still to do before real use: a native Urdu speaker should review the emails, and privacy and email laws should be checked.
+Still to do before real use: switch on real email and test it with a real inbox, a native Urdu speaker should review the emails, and privacy and email laws should be checked.

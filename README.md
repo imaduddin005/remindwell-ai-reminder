@@ -9,7 +9,7 @@ A business uploads its customers and writes a short instruction. AI writes a dif
 
 ## Use the live app
 
-1. Open the link and choose **Create account**. The invitation code is optional. Without it you are in practice mode: every step works, but no real email is sent.
+1. Open the link and choose **Create account**. The invitation code is optional. The online app currently runs in practice mode for everyone: every step works, but the last step is simulated and no real email is sent.
 2. Open **Customers**. Upload the sample CSV from that page, or type one customer.
 3. Choose **Create campaign**, write an instruction such as "Warm and brief", and pick a send time.
 4. Read the emails. Edit or rewrite any of them, then choose **Approve and schedule**.
