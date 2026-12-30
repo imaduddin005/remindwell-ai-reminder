@@ -3,7 +3,7 @@
 A business uploads its customers and writes a short instruction. AI writes a different English or Urdu reminder for each customer. A person approves the emails, the service sends them on time, and a screen shows what happened to each one.
 
 - **Live app:** https://remindwell-ai-reminder.vercel.app
-- **Understand the code, module by module:** [docs/LEARNING_GUIDE.md](docs/LEARNING_GUIDE.md)
+- **Understand everything, step by step:** the [understand](understand/README.md) folder
 - **Report (what was built, left out and changed):** [docs/REPORT.md](docs/REPORT.md)
 - **Hosting:** [docs/HOSTING.md](docs/HOSTING.md)
 
@@ -34,7 +34,7 @@ On macOS or Linux, use `python3` and `.venv/bin/python` instead.
 
 ### Turn on AI writing
 
-Create a free key at https://aistudio.google.com/apikey, put it in `.env` as `AI_API_KEY=...`, and restart. To use Claude or OpenAI instead, also set `AI_PROVIDER=claude` or `AI_PROVIDER=openai`.
+Create a free Groq key at https://console.groq.com/keys, put it in `.env` as `AI_API_KEY=...`, and restart. A Groq key is recognised by itself. For another company, also set `AI_PROVIDER` to `gemini`, `claude` or `openai`.
 
 ### Turn on real sending
 

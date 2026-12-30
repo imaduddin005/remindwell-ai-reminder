@@ -8,9 +8,10 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-# All three companies accept the same "chat completions" request, so only the address,
+# All four companies accept the same "chat completions" request, so only the address,
 # the model name and a few optional extras differ.
 AI_PRESETS = {
+    "groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b", {"reasoning_effort": "low", "include_reasoning": False}),
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-helium", {"reasoning_effort": "minimal"}),
     "claude": ("https://api.anthropic.com/v1", "claude-haiku-5-5", {}),
     "openai": ("https://api.openai.com/v1", "gpt-6-luna", {"reasoning_effort": "none"}),
@@ -24,6 +25,11 @@ def read(name, default=""):
 def flag(name, default=False):
     value = read(name).lower()
     return value in {"true", "1", "yes"} if value else default
+
+
+def find_ai_provider():
+    """Use AI_PROVIDER if it is set. Otherwise recognise a Groq key by its first letters."""
+    return read("AI_PROVIDER", "groq" if read("AI_API_KEY").startswith("gsk_") else "gemini").lower()
 
 
 def find_public_url():
@@ -40,7 +46,7 @@ class Settings:
     public_url: str = find_public_url()
     signup_code: str = read("SIGNUP_CODE")
     # AI writing
-    ai_provider: str = read("AI_PROVIDER", "gemini").lower()
+    ai_provider: str = find_ai_provider()
     ai_key: str = read("AI_API_KEY")
     ai_model_override: str = read("AI_MODEL")
     ai_url_override: str = read("AI_BASE_URL")
@@ -84,7 +90,7 @@ class Settings:
     def validate(self):
         """Stop at startup if something is unsafe or missing, instead of failing later."""
         if self.ai_provider not in AI_PRESETS:
-            raise RuntimeError("AI_PROVIDER must be gemini, claude or openai")
+            raise RuntimeError("AI_PROVIDER must be groq, gemini, claude or openai")
         if self.send_mode not in {"simulation", "live"}:
             raise RuntimeError("SEND_MODE must be simulation or live")
         if self.production:

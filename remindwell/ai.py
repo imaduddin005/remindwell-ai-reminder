@@ -9,6 +9,13 @@ from .config import settings
 log = logging.getLogger("remindwell.ai")
 
 
+class SlowDown(Exception):
+    """The AI company says we have asked too often. 'seconds' is how long it wants us to wait."""
+    def __init__(self, seconds):
+        super().__init__("AI rate limit")
+        self.seconds = seconds
+
+
 def enabled():
     return bool(settings.ai_key)
 
@@ -18,7 +25,10 @@ def label():
 
 
 def ask_json(system, user):
-    """Send one question to the AI and return its JSON answer as a dict, or None if anything fails."""
+    """Send one question to the AI and return its JSON answer as a dict, or None if anything fails.
+
+    Raises SlowDown when the limit is reached, because waiting is better than giving up.
+    """
     url, model, extras = settings.ai
     try:
         response = httpx.post(
@@ -27,8 +37,15 @@ def ask_json(system, user):
             json={"model": model, **extras, "messages": [{"role": "system", "content": system},
                                                          {"role": "user", "content": user}]},
             timeout=14 if settings.serverless else 45)
+        if response.status_code == 429:
+            try:
+                seconds = float(response.headers.get("retry-after", 20))
+            except ValueError:
+                seconds = 20
+            log.warning("AI limit reached; asked to wait %.0f seconds", seconds)
+            raise SlowDown(max(5, seconds))
         if response.status_code >= 400:
-            # The status is enough to diagnose (401 wrong key, 429 limit reached).
+            # The status is enough to diagnose, for example 401 means a wrong key.
             log.warning("AI request refused with HTTP %s", response.status_code)
             return None
         text = response.json()["choices"][0]["message"]["content"]

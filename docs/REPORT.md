@@ -26,7 +26,7 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 | Always-running workers | Short turns, started by a schedule or an open page | Free hosting stops idle programs |
 | Amazon SES | Gmail or Resend, behind one function | SES starts restricted and needs a domain. Gmail works today |
 | Overnight AI batches | Five emails per live request | Results in seconds, and fewer requests on a free plan |
-| One AI company | Gemini, Claude or OpenAI by one setting | All three accept the same request format |
+| One AI company | Groq by default; Gemini, Claude or OpenAI by one setting | All four accept the same request format |
 | Files kept in S3 | Rows saved in the database, file not kept | One less system and less private data stored |
 | Row-level security | Every route checks the owner | Simpler. The database rule should be added before real customers |
 | Verify each business | Practice mode, with a code to unlock real email | Anyone can try the link, but strangers cannot send email from it |
@@ -40,7 +40,7 @@ A complete web application, online at https://remindwell-ai-reminder.vercel.app:
 
 ## How it was checked
 
-- 25 automated tests cover upload, AI text checks, privacy of the AI request, mail failures, retries, fair turns, sending hours, duplicates, separation of businesses and a 5,000-row list.
+- 28 automated tests cover upload, AI text checks, privacy of the AI request, mail failures, retries, fair turns, sending hours, duplicates, separation of businesses and a 5,000-row list.
 - The full workflow was run in a browser against a PostgreSQL engine in the same mode as the online version.
 
 Still to do before real use: a native Urdu speaker should review the emails, and privacy and email laws should be checked.

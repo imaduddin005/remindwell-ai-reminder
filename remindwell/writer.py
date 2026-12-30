@@ -13,6 +13,7 @@ from . import ai
 
 PROMPT_VERSION = "v2"
 BATCH_SIZE = 5  # emails written per AI request; saves requests and helps the AI vary the wording
+LONGEST_WAIT = 300  # seconds; a longer pause means the daily limit is used up, so use templates
 STYLES = ["warm and friendly", "short and direct", "formal and respectful", "helpful, offering assistance",
           "calm and appreciative"]
 RULES = """You write polite reminder emails for a business. You receive a JSON request listing several emails to write.
@@ -76,7 +77,12 @@ def template(kind, language, variant=0):
 
 
 def write_batch(kind, instruction, items, use_ai=True):
-    """items: [{"language", "situation", "variant"}]. Returns [(subject, body, writer)] in the same order."""
+    """items: [{"language", "situation", "variant"}]. Returns (drafts, wait).
+
+    drafts has one (subject, body, writer) per item, in the same order. When the AI's limit is reached,
+    wait is the number of seconds to pause and the unfinished drafts are None, so they can be written later.
+    """
+    wait = 0
     results = [None] * len(items)
     use_ai = use_ai and ai.enabled()
     for _attempt in range(2 if use_ai else 0):
@@ -86,7 +92,11 @@ def write_batch(kind, instruction, items, use_ai=True):
         request = {"reminder_type": kind, "guidance": instruction, "items": [
             {"id": i + 1, "language": items[i]["language"], "situation": items[i]["situation"],
              "style": STYLES[items[i]["variant"] % len(STYLES)]} for i in missing]}
-        answer = ai.ask_json(RULES, json.dumps(request, ensure_ascii=False)) or {}
+        try:
+            answer = ai.ask_json(RULES, json.dumps(request, ensure_ascii=False)) or {}
+        except ai.SlowDown as limit:
+            wait = limit.seconds
+            break
         drafts = answer.get("emails")
         for draft in drafts if isinstance(drafts, list) else []:
             if not isinstance(draft, dict) or draft.get("id") not in [i + 1 for i in missing]:
@@ -95,9 +105,11 @@ def write_batch(kind, instruction, items, use_ai=True):
             copied = any(r and r[1] == body for r in results)
             if not copied and valid_draft(subject, body, items[index]["language"]):
                 results[index] = (subject.strip(), body.strip(), f"ai:{ai.label()[:60]}/{PROMPT_VERSION}")
+    if 0 < wait <= LONGEST_WAIT:
+        return results, wait
     fallback = "template (AI text unavailable)" if use_ai else "template"
     return [result or (*template(kind, item["language"], item["variant"]), fallback)
-            for result, item in zip(results, items)]
+            for result, item in zip(results, items)], 0
 
 
 def render(subject, body, customer):

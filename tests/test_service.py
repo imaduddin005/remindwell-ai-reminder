@@ -212,7 +212,7 @@ class ServiceTests(unittest.TestCase):
         good = {"id": 1, "subject": "A gentle nudge", "body": "Hello {{name}}, please look at your invoice when you can. Thank you."}
         bad = {"id": 2, "subject": "Pay", "body": "Hello {{name}}, pay 500 now at http://bad.example please."}
         with patch.object(ai, "enabled", return_value=True), patch.object(ai, "ask_json", return_value={"emails": [good, bad]}) as ask:
-            results = writer.write_batch("invoice", "Be kind", self.items())
+            results, _ = writer.write_batch("invoice", "Be kind", self.items())
         self.assertEqual(ask.call_count, 2)  # the unsafe one was asked for again
         self.assertEqual([x["id"] for x in json.loads(ask.call_args.args[1])["items"]], [2])
         self.assertTrue(results[0][2].startswith("ai:"))
@@ -221,7 +221,7 @@ class ServiceTests(unittest.TestCase):
     def test_strange_ai_answers_never_break_writing(self):
         for answer in (None, {}, {"emails": "x"}, {"emails": [1, {"id": "a"}, {"id": 1, "subject": None, "body": 5}]}):
             with patch.object(ai, "enabled", return_value=True), patch.object(ai, "ask_json", return_value=answer):
-                self.assertEqual(len(writer.write_batch("general", "Hi", self.items())), 2)
+                self.assertEqual(len(writer.write_batch("general", "Hi", self.items())[0]), 2)
 
     def test_draft_rules(self):
         ok = "Hello {{name}}, please review the details below. Thank you."
@@ -247,9 +247,41 @@ class ServiceTests(unittest.TestCase):
         with patch.object(ai.httpx, "post", return_value=Answer()) as post:
             self.assertEqual(ai.ask_json("rules", "question"), {"emails": []})
         self.assertTrue(post.call_args.args[0].endswith("/chat/completions"))
-        Answer.status_code = 429
+        Answer.status_code, Answer.headers = 429, {"retry-after": "12"}
+        with patch.object(ai.httpx, "post", return_value=Answer()), self.assertRaises(ai.SlowDown) as limit:
+            ai.ask_json("rules", "question")
+        self.assertEqual(limit.exception.seconds, 12)
+        Answer.status_code = 401
         with patch.object(ai.httpx, "post", return_value=Answer()):
             self.assertIsNone(ai.ask_json("rules", "question"))
+
+    def test_ai_limit_waits_and_then_continues_with_ai(self):
+        campaign = self.campaign(self.upload())
+        good = {"emails": [{"id": i, "subject": f"Hi {'a' * i}", "body": f"Hello {{{{name}}}}, a kind reminder {'b' * i}."} for i in (1, 2)]}
+        good["emails"][1].update(subject="یاد دہانی", body="محترم {{name}}، براہ کرم تفصیل دیکھ لیجیے۔ شکریہ")
+        with patch.object(ai, "enabled", return_value=True):
+            with patch.object(ai, "ask_json", side_effect=ai.SlowDown(12)) as ask:
+                self.assertEqual(work.write_some(), 0)
+                self.assertEqual(work.write_some(), 0)
+                self.assertEqual(ask.call_count, 1)  # it really waits instead of asking again
+            job = self.client.get(f"/api/campaigns/{campaign['id']}/jobs").json()[0]
+            self.assertEqual((job["state"], "speed limit" in job["reason"]), ("pending", True))
+            with Session.begin() as db:
+                for item in db.scalars(select(Job)):
+                    item.next_at = now()
+            with patch.object(ai, "ask_json", return_value=good):
+                self.assertEqual(work.write_some(), 2)
+        self.assertTrue(all(j["writer"].startswith("ai:") for j in self.client.get(f"/api/campaigns/{campaign['id']}/jobs").json()))
+
+    def test_used_up_daily_ai_limit_falls_back_to_templates(self):
+        with patch.object(ai, "enabled", return_value=True), patch.object(ai, "ask_json", side_effect=ai.SlowDown(4000)):
+            drafts, wait = writer.write_batch("general", "Hi", self.items())
+        self.assertEqual((wait, all(d[2].startswith("template") for d in drafts)), (0, True))
+
+    def test_groq_key_is_recognised(self):
+        from remindwell import config
+        with patch.dict(os.environ, {"AI_API_KEY": "gsk_example", "AI_PROVIDER": ""}):
+            self.assertEqual(config.find_ai_provider(), "groq")
 
     def test_rewrite_one_email(self):
         campaign = self.campaign(self.upload())

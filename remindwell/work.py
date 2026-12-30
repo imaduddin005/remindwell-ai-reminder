@@ -106,7 +106,7 @@ def claim_write(business_id=None):
     """Reserve up to five unwritten jobs from one campaign, so no other worker takes them."""
     with Session.begin() as db:
         query = (select(Job).join(Campaign, Job.campaign_id == Campaign.id)
-                 .where(Job.state == "pending", Campaign.status == "writing"))
+                 .where(Job.state == "pending", Job.next_at <= now(), Campaign.status == "writing"))
         if business_id:
             query = query.where(Job.business_id == business_id)
         first = db.scalar(query.order_by(Job.created_at, Job.id).limit(1))
@@ -137,18 +137,27 @@ def write_some(business_id=None):
     if not claim:
         return 0
     job_ids, kind, instruction, items, use_ai = claim
-    drafts = writer.write_batch(kind, instruction, items, use_ai)
+    drafts, wait = writer.write_batch(kind, instruction, items, use_ai)
     with Session.begin() as db:
         campaign = None
-        for job_id, (subject, body, written_by) in zip(job_ids, drafts):
+        for job_id, item, draft in zip(job_ids, items, drafts):
             job = db.get(Job, job_id)
             campaign = db.get(Campaign, job.campaign_id)
             if job.state != "generating":  # cancelled or marked paid while the AI was writing
                 continue
+            if draft is None and job.created_at > now() - timedelta(hours=1):
+                job.state, job.lease_until = "pending", None  # written after the pause
+                continue
+            subject, body, written_by = draft or (
+                *writer.template(kind, item["language"], item["variant"]), "template (AI too busy)")
             job.subject, job.body = writer.render(subject, body, db.get(Customer, job.customer_id))
             job.writer, job.state, job.reason, job.lease_until = written_by, "ready", "", None
         refresh_campaign(db, campaign.id)
-    return len(job_ids)
+        if wait:
+            db.execute(update(Job).where(Job.campaign_id == campaign.id, Job.state == "pending")
+                       .values(next_at=now() + timedelta(seconds=wait), reason="Waiting for the AI's speed limit")
+                       .execution_options(synchronize_session=False))
+    return sum(draft is not None for draft in drafts)
 
 
 # ---------- 4. Sending ----------

@@ -181,7 +181,7 @@ async function campaignDetail(id){
     '<div class="metrics">'+metrics+'</div><section class="panel"><div class="panel-head"><h2>Messages</h2>'+(state.filter?btn('Show all','filter','data-state=""','btn secondary tiny'):'<span class="muted small">Select a number above to filter</span>')+'</div><div class="stack">'+
     jobs.map(j=>'<article class="job-card"><div class="row between"><div><h3>'+esc(j.name)+'</h3><p class="muted small">'+esc(j.email)+' · '+esc(j.language)+'</p></div>'+pill(j.state)+'</div>'+
       (j.subject?'<strong>'+esc(j.subject)+'</strong><div class="job-body '+(j.language==='ur'?'rtl':'')+'">'+esc(j.body)+'</div><span class="muted small">Written by '+esc(j.writer)+'</span>':'')+
-      (j.reason?'<p class="muted small">'+esc(j.reason)+(['ready','retry'].includes(j.state)?' · next try '+esc(fmt(j.next_at)):'')+'</p>':'')+
+      (j.reason?'<p class="muted small">'+esc(j.reason)+(['ready','retry','pending'].includes(j.state)?' · next try '+esc(fmt(j.next_at)):'')+'</p>':'')+
       (j.history.length?'<p class="muted small">History: '+j.history.map(h=>'attempt '+h.number+' '+esc(h.outcome)+' ('+esc(fmt(h.at))+')').join(' → ')+'</p>':'')+
       '<div class="row">'+(c.status==='waiting_approval'&&j.state==='ready'?btn('Edit','edit-job','data-id="'+esc(j.id)+'"','btn secondary tiny')+btn('Rewrite','job-rewrite','data-id="'+esc(j.id)+'"','btn secondary tiny'):'')+
       (['pending','generating','ready','retry'].includes(j.state)?btn('Mark paid / resolved','job-paid','data-id="'+esc(j.id)+'"','btn secondary tiny'):'')+

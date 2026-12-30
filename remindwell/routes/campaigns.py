@@ -193,7 +193,7 @@ def job_action(ident: str, action: str, user=Depends(current_user), db=Depends(d
         if campaign.status == "done":
             campaign.status = "scheduled"
     elif action == "rewrite" and job.state == "ready" and campaign.status == "waiting_approval":
-        job.state, job.subject, job.body = "pending", "", ""
+        job.state, job.subject, job.body, job.next_at = "pending", "", "", now()
         campaign.status = "writing"
     else:
         raise HTTPException(409, "Action is not available for this email")
