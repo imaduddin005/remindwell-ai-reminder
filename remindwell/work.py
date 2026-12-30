@@ -75,10 +75,14 @@ def recover():
             refresh_campaign(db, job.campaign_id)
 
 
-def claim_write():
+def claim_write(business_id=None, campaign_id=None):
     with Session.begin() as db:
-        job = db.scalar(select(Job).join(Campaign, Job.campaign_id == Campaign.id)
-                        .where(Job.state == "pending", Campaign.status == "writing")
+        query = select(Job).join(Campaign, Job.campaign_id == Campaign.id).where(Job.state == "pending", Campaign.status == "writing")
+        if business_id:
+            query = query.where(Job.business_id == business_id)
+        if campaign_id:
+            query = query.where(Job.campaign_id == campaign_id)
+        job = db.scalar(query
                         .order_by(Job.created_at, Job.id).limit(1).with_for_update(skip_locked=True, of=Job))
         if not job:
             return None
@@ -92,8 +96,8 @@ def claim_write():
         return job.id, campaign.kind, customer.language, campaign.instruction
 
 
-def write_one():
-    claim = claim_write()
+def write_one(business_id=None, campaign_id=None):
+    claim = claim_write(business_id, campaign_id)
     if not claim:
         return False
     job_id, kind, language, instruction = claim

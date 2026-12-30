@@ -8,7 +8,7 @@ output.parent.mkdir(exist_ok=True)
 files = [root / name for name in ("README.md", "requirements.txt", ".env.example", ".gitignore", "render.yaml", "app.py", "vercel.json")]
 for folder, extensions in {
     "remindwell": {".py"}, "static": {".html", ".css", ".js", ".csv"},
-    "tests": {".py"}, "docs": {".md"}, "scripts": {".py"}, "deploy": {".sql"},
+    "tests": {".py"}, "docs": {".md"}, "scripts": {".py"},
 }.items():
     files.extend(p for p in (root / folder).rglob("*") if p.is_file() and p.suffix in extensions and "__pycache__" not in p.parts)
 with ZipFile(output, "w", ZIP_DEFLATED) as archive:

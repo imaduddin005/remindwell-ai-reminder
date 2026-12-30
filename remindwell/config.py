@@ -10,7 +10,7 @@ load_dotenv()
 @dataclass(frozen=True)
 class Settings:
     env: str = os.getenv("APP_ENV", "development")
-    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./remindwell.db")
+    database_url: str = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "sqlite:///./remindwell.db"
     secret: str = os.getenv("APP_SECRET", "")
     public_url: str = (os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or
                        ("https://" + os.environ["VERCEL_PROJECT_PRODUCTION_URL"] if os.getenv("VERCEL_PROJECT_PRODUCTION_URL") else "") or
@@ -25,7 +25,7 @@ class Settings:
     poll_seconds: float = float(os.getenv("WORKER_POLL_SECONDS", "2"))
     send_interval: float = float(os.getenv("SEND_INTERVAL_SECONDS", "1"))
     embedded_worker: bool = os.getenv("EMBEDDED_WORKER", "").lower() == "true"
-    serverless: bool = os.getenv("SERVERLESS", "").lower() == "true"
+    serverless: bool = os.getenv("SERVERLESS", os.getenv("VERCEL", "")).lower() in {"true", "1"}
     cron_secret: str = os.getenv("CRON_SECRET", "")
 
     @property

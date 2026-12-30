@@ -36,7 +36,7 @@ def run_tick():
         recover()
         deadline = time.monotonic() + 32
         last_business = None
-        for _ in range(5):
+        for _ in range(50):
             if time.monotonic() >= deadline:
                 break
             business = send_one(last_business)

@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
+  "schedules": {
+    "remindwell-worker": {
+      "schedule": "*/15 * * * *",
+      "path": "/internal/tick",
+      "requestMethod": "POST"
+    }
+  },
   "functions": {
     "app.py": {
       "maxDuration": 60,

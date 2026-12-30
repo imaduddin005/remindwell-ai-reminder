@@ -154,6 +154,7 @@ async function campaignDetail(id){
   const [c,jobs]=await Promise.all([api('/api/campaigns/'+id),api('/api/campaigns/'+id+'/jobs?offset='+state.offset+'&limit=50')]);
   state.current=c;
   const actions=[];
+  if(c.status==='writing')actions.push(btn('Prepare drafts now','campaign-prepare','data-id="'+esc(id)+'"'));
   if(c.status==='waiting_approval')actions.push(btn('Approve and schedule','campaign-approve','data-id="'+esc(id)+'"'));
   if(c.status==='scheduled')actions.push(btn('Pause','campaign-pause','data-id="'+esc(id)+'"','btn secondary'));
   if(c.status==='paused')actions.push(btn('Resume','campaign-resume','data-id="'+esc(id)+'"'));
@@ -161,7 +162,7 @@ async function campaignDetail(id){
   const metrics=Object.entries(c.counts).map(([k,v])=>'<div class="metric"><span class="small">'+esc(k.replaceAll('_',' '))+'</span><strong>'+v+'</strong></div>').join('');
   return pageHead('Campaign detail',esc(c.name),'Scheduled for '+esc(fmt(c.send_at))+' · '+esc(state.me.timezone),pill(c.status))+
     '<div class="row">'+actions.join('')+'<a class="btn secondary" href="/api/campaigns/'+esc(id)+'/export">Export results</a></div><br>'+
-    (c.status==='writing'?'<div class="notice">Drafts are being prepared. This page refreshes automatically.</div><br>':'')+
+    (c.status==='writing'?'<div class="notice">Drafts are being prepared. You can prepare them now or wait for the scheduled worker.</div><br>':'')+
     (c.status==='waiting_approval'?'<div class="notice">Review the drafts below. Edit individual messages before approving the campaign.</div><br>':'')+
     '<div class="metrics">'+metrics+'</div><section class="panel"><div class="panel-head"><h2>Messages</h2><span class="muted small">'+c.total+' records</span></div><div class="stack">'+
     jobs.map(j=>'<article class="job-card"><div class="row between"><div><h3>'+esc(j.name)+'</h3><p class="muted small">'+esc(j.email)+' · '+esc(j.language)+'</p></div>'+pill(j.state)+'</div>'+
@@ -217,7 +218,8 @@ document.addEventListener('click',async event=>{
       const verb=action.slice(9);
       if(verb==='approve'&&!confirm('Approve these drafts and schedule sending?'))return;
       if(verb==='cancel'&&!confirm('Cancel unsent messages in this campaign?'))return;
-      await api('/api/campaigns/'+id+'/'+verb,{method:'POST'});notify('Campaign updated');await render();
+      b.disabled=true;
+      await api('/api/campaigns/'+id+'/'+verb,{method:'POST'});notify(verb==='prepare'?'Draft preparation updated':'Campaign updated');await render();
     }else if(action.startsWith('job-')){
       const verb=action.slice(4);
       if(!confirm(verb==='paid'?'Mark this reminder as resolved and stop it?':'Close this uncertain send without resending?'))return;
@@ -231,7 +233,7 @@ document.addEventListener('click',async event=>{
       const key=action.startsWith('rows-')?'rowOffset':action.startsWith('list-')?'listOffset':'offset';
       state[key]=Math.max(0,state[key]+(action.endsWith('next')?50:-50));await render();
     }
-  }catch(e){notify(e.message,true)}
+  }catch(e){b.disabled=false;notify(e.message,true)}
 });
 document.addEventListener('submit',async event=>{
   const form=event.target; if(!['auth-form','upload-form','campaign-form','edit-form','block-form'].includes(form.id))return;

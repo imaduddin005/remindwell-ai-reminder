@@ -369,6 +369,14 @@ def edit_job(ident: str, data: EditDraft, user=Depends(current_user), db=Depends
 @app.post("/api/campaigns/{ident}/{action}")
 def campaign_action(ident: str, action: str, user=Depends(current_user), db=Depends(database)):
     campaign = owned(db, Campaign, ident, user.business_id)
+    if action == "prepare" and campaign.status == "writing":
+        from .work import write_one
+        deadline = time.monotonic() + 20
+        for _ in range(50):
+            if time.monotonic() >= deadline or not write_one(user.business_id, ident):
+                break
+        db.expire_all()
+        return campaign_info(db, campaign)
     allowed = {"approve": ({"waiting_approval"}, "scheduled"), "pause": ({"scheduled"}, "paused"),
                "resume": ({"paused"}, "scheduled"), "cancel": ({"writing", "waiting_approval", "scheduled", "paused"}, "cancelled")}
     if action not in allowed or campaign.status not in allowed[action][0]:
@@ -381,6 +389,8 @@ def campaign_action(ident: str, action: str, user=Depends(current_user), db=Depe
     refresh_campaign(db, ident)
     db.commit()
     return campaign_info(db, campaign)
+
+
 
 
 @app.post("/api/jobs/{ident}/{action}")

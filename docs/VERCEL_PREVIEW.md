@@ -1,18 +1,17 @@
-# Free preview on Vercel and Supabase
+# Free preview on Vercel and Neon
 
-This option keeps the existing FastAPI app and PostgreSQL database. Vercel serves the web app. Supabase provides PostgreSQL and a scheduled job that calls a protected worker endpoint. It is intended for a personal, noncommercial preview.
+Vercel serves the FastAPI web application. Neon provides PostgreSQL. Vercel Schedules calls a protected worker endpoint every 15 minutes. This preview is intended for a personal, noncommercial project.
 
-Vercel Hobby and Supabase Free have usage limits. Supabase free projects may pause after inactivity. The worker runs in short batches about once a minute, so large campaigns take longer. Hosting availability and plan rules can change. Review the signup screens before accepting terms or adding any payment method.
+Vercel Schedules is in public beta. Hobby schedules have a 15-minute jitter window and a monthly run limit. Processing can be delayed, and each run has a short time budget. Use the Prepare drafts now button for immediate draft preparation. Real delivery requires an appropriately configured provider and a more reliable worker for production.
 
-## Set up
+## Setup
 
-1. Create a free Supabase project. Save the transaction-pooler PostgreSQL connection string privately, with SSL enabled. Use the database password chosen for that project.
-2. Import the private GitHub repository into Vercel. Select the FastAPI framework preset and the Hobby plan if eligible.
-3. Add the environment variables below in Vercel. Generate independent random values for the three secrets. Keep them private.
-4. Deploy and open the production URL. Check the health endpoint.
-5. In Supabase Vault, add secrets named `remindwell_url` and `remindwell_cron`. The first is the exact HTTPS production origin, without a trailing slash. The second matches Vercel’s `CRON_SECRET`.
-6. Run `deploy/supabase_cron.sql` in the Supabase SQL editor. Confirm the job is active in Cron. The SQL stores only secret names in the scheduled command.
-7. Set `SIGNUP_CODE` privately when creating a business account. Import the sample and test a simulated campaign. The next scheduled tick writes drafts and processes approved jobs.
+1. Import the private GitHub repository into Vercel. Use the FastAPI preset and the Hobby plan if eligible.
+2. In the project’s Storage tab, add the Neon native integration and choose its Free plan. Connect the database to this project. The app accepts `DATABASE_URL` or `POSTGRES_URL`.
+3. In Vercel’s environment settings, set the variables below for Production. Generate separate random values for each secret.
+4. Redeploy after changing environment variables. Open the production URL and check `/health`.
+5. Check Vercel’s Schedules view for `remindwell-worker`. Use a manual run to verify it can call the protected endpoint.
+6. Use the private `SIGNUP_CODE` to create a business account. Import the sample and test a simulated campaign.
 
 ## Environment variables
 
@@ -20,8 +19,7 @@ Vercel Hobby and Supabase Free have usage limits. Supabase free projects may pau
 | --- | --- |
 | `APP_ENV` | `production` |
 | `SERVERLESS` | `true` |
-| `EMBEDDED_WORKER` | `false` |
-| `DATABASE_URL` | Supabase PostgreSQL transaction-pooler URL with `sslmode=require` |
+| `DATABASE_URL` | Injected by Neon, or use its `POSTGRES_URL` |
 | `APP_SECRET` | Random secret of at least 32 characters |
 | `SIGNUP_CODE` | Private random invitation code |
 | `CRON_SECRET` | Different random secret of at least 32 characters |
@@ -29,16 +27,16 @@ Vercel Hobby and Supabase Free have usage limits. Supabase free projects may pau
 | `SEND_MODE` | `simulation` |
 | `OPENAI_API_KEY` | Optional server-side key |
 
-To generate secrets locally, run `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Never commit secrets or paste database passwords into a public issue.
+Generate each secret locally with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Keep secrets out of source control.
 
 ## Live email
 
-The preview sends no real email. For live delivery, configure a verified Resend domain, a signed webhook at `/webhooks/resend`, and the Resend environment variables described in [hosting](HOSTING.md). Review consent, sender identity, costs and provider limits first.
+The preview sends no real email. Live delivery needs a verified Resend domain, a signed webhook at `/webhooks/resend`, and the Resend variables described in [hosting](HOSTING.md). Review consent, sender identity, costs and provider limits first.
 
 ## Operational notes
 
-The scheduled endpoint requires the bearer secret and uses a database lease to prevent overlapping ticks. Each invocation processes at most five writing and sending steps within a short time budget. An interrupted invocation leaves uncertain sends for review. The local worker remains available for development and always-on hosting.
+The scheduled endpoint requires the bearer secret and uses a database lease to prevent overlapping ticks. An interrupted invocation leaves uncertain sends for review. The local worker remains available for development and always-on hosting.
 
-The free preview is unsuitable for production delivery guarantees. Monitor cron history, database limits, errors and provider events. For high volume, use dedicated workers and a shared rate limiter.
+Monitor schedule history, database limits, errors and provider events. For high volume, use dedicated workers and a shared rate limiter.
 
-Official references include [Vercel FastAPI](https://vercel.com/docs/frameworks/backend/fastapi), [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart), and [Supabase pg_net](https://supabase.com/docs/guides/database/extensions/pg_net).
+Official references include [Vercel FastAPI](https://vercel.com/docs/frameworks/backend/fastapi), [Vercel schedule limits](https://vercel.com/docs/schedules/limits), and [Neon on Vercel](https://vercel.com/marketplace/neon).

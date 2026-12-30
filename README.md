@@ -61,4 +61,4 @@ Read [the module-by-module learning guide](docs/LEARNING_GUIDE.md) for the archi
 
 ## Hosting status
 
-The [Vercel and Supabase preview guide](docs/VERCEL_PREVIEW.md) describes a free-tier alternative when Render requests card verification. The preview uses a protected, scheduled worker endpoint. Free-tier limits apply and scheduling can be delayed. The [Render guide](docs/HOSTING.md) remains available for always-on hosting.
+The [Vercel and Neon preview guide](docs/VERCEL_PREVIEW.md) describes a free-tier alternative when Render requests card verification. The preview uses a protected, scheduled worker endpoint. Free-tier limits apply and scheduling can be delayed. The [Render guide](docs/HOSTING.md) remains available for always-on hosting.
