@@ -1,0 +1,10 @@
+.git
+.venv
+.tools
+models
+dist
+tests
+.claude
+*.db*
+.env
+.env.*

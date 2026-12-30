@@ -4,13 +4,23 @@
 
 | Part | Where | Why |
 | --- | --- | --- |
-| Screens and API | Vercel | Free, gives an HTTPS link, and publishes every push to `main` on GitHub |
+| Screens and API | Vercel | Free, gives an HTTPS link, and runs Python without a server to look after |
 | Database | Neon PostgreSQL | Free with no expiry date. Render's free database is deleted after about a month |
 | Background work | Vercel Schedules, plus the open campaign page | A free host cannot keep a worker running. The schedule runs every 15 minutes, and an open campaign page asks for work every few seconds |
 | AI writing | Google Gemini | Has a free tier, and can be swapped for Claude or OpenAI with one setting |
 | Email | Gmail (SMTP) or Resend | Gmail needs no domain. Resend needs a domain but reports delivery and bounces |
 
 Render was the other candidate. Its free web service sleeps after 15 minutes without visitors, which would also stop its worker.
+
+## Publish a new version
+
+GitHub holds the code, but pushing does not publish it. From the project folder:
+
+```powershell
+npx vercel deploy --prod
+```
+
+The first time, sign in and link the folder to the `remindwell-ai-reminder` project. To publish on every push instead, connect the repository in Vercel under Settings → Git.
 
 ## Settings in Vercel
 
