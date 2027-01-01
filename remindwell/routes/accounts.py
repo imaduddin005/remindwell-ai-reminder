@@ -1,4 +1,4 @@
-"""MODULE 7b - Sign up, sign in, settings and the activity log."""
+"""Sign up, sign in, settings and the activity log."""
 import hmac
 import secrets
 from datetime import timedelta
@@ -70,7 +70,7 @@ def start_session(db, user, response):
 @router.post("/register")
 def register(data: Registration, request: Request, response: Response, db=Depends(database)):
     check_origin(request)
-    rate_auth(request)
+    rate_auth(request, db)
     # Anyone may try the app. The invitation code decides whether real email can leave.
     if settings.signup_code and data.code.strip() and not code_matches(data.code):
         raise HTTPException(403, "Invalid invitation code. Leave it empty to use practice mode.")
@@ -92,7 +92,7 @@ def register(data: Registration, request: Request, response: Response, db=Depend
 @router.post("/login")
 def login(data: Login, request: Request, response: Response, db=Depends(database)):
     check_origin(request)
-    rate_auth(request)
+    rate_auth(request, db)
     user = db.scalar(select(User).where(User.email == str(data.email).lower()))
     if not user or not verify_password(data.password, user.password_hash):
         raise HTTPException(401, "Incorrect email or password")
@@ -124,14 +124,14 @@ def me(request: Request, user=Depends(current_user), db=Depends(database)):
 def save_settings(data: Preferences, request: Request, user=Depends(current_user), db=Depends(database)):
     business = db.get(Business, user.business_id)
     if data.code.strip():
-        rate_auth(request)
+        rate_auth(request, db)
         if not code_matches(data.code):
             raise HTTPException(403, "Invalid invitation code")
         business.live = True
     business.timezone = data.timezone
     business.send_from_hour, business.send_to_hour = data.send_from_hour, data.send_to_hour
     # Waiting emails are checked again against the new hours.
-    db.execute(update(Job).where(Job.business_id == business.id, Job.state == "ready").values(next_at=now(), reason=""))
+    db.execute(update(Job).where(Job.business_id == business.id, Job.state.in_(["ready", "retry"]), Job.repeat_until.is_(None)).values(next_at=now(), reason=""))
     audit(db, business.id, user.id, "change_settings")
     db.commit()
     return {"ok": True}

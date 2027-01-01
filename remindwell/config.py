@@ -1,4 +1,4 @@
-"""MODULE 1 - Settings. Every setting comes from an environment variable, never from the code."""
+"""Settings. Every setting comes from an environment variable, never from the code."""
 import os
 from dataclasses import dataclass
 from pathlib import Path

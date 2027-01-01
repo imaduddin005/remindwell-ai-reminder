@@ -1,4 +1,4 @@
-// MODULE 8 - The screens. This file asks the API for data and draws it. All text is escaped with esc().
+// The screens. This file asks the API for data and draws it. All text is escaped with esc().
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
@@ -101,7 +101,7 @@ async function customers(){
   const [items,blocks,summary]=await Promise.all([api('/api/uploads?offset='+state.listOffset),api('/api/blocks'),api('/api/summary')]);
   return pageHead('Data intake','Customers','Import and inspect customer lists before creating a campaign.')+
     '<section class="panel"><div class="panel-head"><h2>Upload a customer list</h2><a href="/static/sample.csv" download>Download sample CSV</a></div>'+
-    '<form id="upload-form" class="drop"><h3>CSV or Excel workbook</h3><p class="muted small">Up to 5 MB and 5,000 rows. Required columns are email, name, and reference or due_date.</p>'+
+    '<form id="upload-form" class="drop"><h3>CSV or Excel workbook</h3><p class="muted small">Up to 4.3 MB and 50,000 rows. Required columns are email, name, and reference or due_date.</p>'+
     '<label class="field">Choose file<input name="file" type="file" accept=".csv,.xlsx" required></label><button class="btn" type="submit">Check and import</button></form></section>'+
     '<section class="panel"><div class="panel-head"><h2>Or type one customer</h2></div><form id="customer-form" class="fields">'+
     '<div class="two-col"><label class="field">Name<input name="name" required maxlength="120"></label><label class="field">Email<input name="email" type="email" required></label>'+
@@ -142,10 +142,11 @@ async function newCampaign(selected){
     available.map(u=>'<option value="'+esc(u.id)+'" '+(u.id===selected?'selected':'')+'>'+esc(u.filename)+' · '+u.valid+' valid</option>').join('')+'</select></label>'+
     '<div class="two-col"><label class="field">Reminder type<select name="kind"><option value="invoice">Invoice</option><option value="appointment">Appointment</option><option value="general">General</option></select></label>'+
     '<label class="field">Send time<input name="send_at" type="datetime-local" value="'+local+'" required></label></div>'+
-    '<p class="muted small">The time you enter is your device’s local time. '+esc(hoursText())+' Anything still unsent 48 hours after the send time expires.</p>'+
+    '<p class="muted small">The time you enter is your device’s local time. '+esc(hoursText())+' Large lists continue on the next days if the daily limit is reached.</p>'+
     '<label class="field">Writing instructions<textarea name="instruction" required minlength="3" maxlength="1000" placeholder="Use a warm, respectful tone and keep the message brief."></textarea></label>'+
     '<p class="muted small">Do not include customer details in the instructions. Language is taken from each imported row.</p>'+
     '<label class="check"><input type="checkbox" name="permission" required>I have permission to contact these customers about these reminders.</label>'+
+    '<label class="check"><input type="checkbox" name="skip_recent" checked>Skip customers already reminded about the same invoice or appointment within 7 days.</label>'+
     '<div class="row"><button class="btn" type="submit" '+(!available.length?'disabled':'')+'>Generate drafts</button><a class="btn secondary" href="#campaigns">Cancel</a></div></form></section>';
 }
 function hoursText(){
@@ -177,7 +178,8 @@ async function campaignDetail(id){
     '<div class="row">'+actions.join('')+'<a class="btn secondary" href="/api/campaigns/'+esc(id)+'/export">Export results</a></div><br>'+
     (c.status==='writing'?'<div class="notice">'+(state.me.ai?'The AI is writing the emails. ':'Preparing the emails. ')+(c.total-waiting)+' of '+c.total+' are ready. This page updates itself.</div><br>':'')+
     (c.status==='scheduled'?'<div class="notice">'+(c.due?'Sending now. ':'Approved. Sending starts '+esc(fmt(c.send_at))+'. ')+esc(hoursText())+'</div><br>':'')+
-    (c.status==='waiting_approval'?'<div class="notice">Read the emails below. Edit or rewrite any of them, then approve. Nothing is sent before you approve.</div><br>':'')+
+    (c.status==='waiting_approval'?'<div class="notice">Read the emails below. Edit or rewrite any of them, then approve. Nothing is sent before you approve.</div><br>'+(c.days>1?'<div class="notice warn">The daily limit spreads this campaign over about '+c.days+' days.</div><br>':''):'')+
+    (state.me.paused?'<div class="notice warn">All sending is paused. Resume it on the Activity page.</div><br>':'')+
     '<div class="metrics">'+metrics+'</div><section class="panel"><div class="panel-head"><h2>Messages</h2>'+(state.filter?btn('Show all','filter','data-state=""','btn secondary tiny'):'<span class="muted small">Select a number above to filter</span>')+'</div><div class="stack">'+
     jobs.map(j=>'<article class="job-card"><div class="row between"><div><h3>'+esc(j.name)+'</h3><p class="muted small">'+esc(j.email)+' · '+esc(j.language)+'</p></div>'+pill(j.state)+'</div>'+
       (j.subject?'<strong>'+esc(j.subject)+'</strong><div class="job-body '+(j.language==='ur'?'rtl':'')+'">'+esc(j.body)+'</div><span class="muted small">Written by '+esc(j.writer)+'</span>':'')+
@@ -287,7 +289,7 @@ document.addEventListener('submit',async event=>{
     }else if(form.id==='block-form'){
       await api('/api/blocks',{method:'POST',json:data});notify('Address blocked');await render();
     }else if(form.id==='campaign-form'){
-      data.send_at=new Date(data.send_at).toISOString();data.permission=!!data.permission;
+      data.send_at=new Date(data.send_at).toISOString();data.permission=!!data.permission;data.skip_recent=!!data.skip_recent;
       if(!form.dataset.requestKey)form.dataset.requestKey=crypto.randomUUID();
       data.request_key=form.dataset.requestKey;
       const c=await api('/api/campaigns',{method:'POST',json:data});notify('Campaign created');navigate('#campaign/'+c.id);

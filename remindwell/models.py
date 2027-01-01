@@ -1,4 +1,4 @@
-"""MODULE 2b - The database tables, one class per table."""
+"""The database tables, one class per table."""
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false
@@ -81,7 +81,8 @@ class Job(Record, Base):
     """One email to one customer. This table is also the work queue."""
     __tablename__ = "jobs"
     __table_args__ = (UniqueConstraint("business_id", "reminder_key"),
-                      Index("ix_jobs_work", "state", "next_at"))
+                      Index("ix_jobs_work", "state", "next_at"),
+                      Index("ix_jobs_campaign_state", "campaign_id", "state"))
     business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), index=True)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True)
     customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"))
@@ -95,6 +96,9 @@ class Job(Record, Base):
     provider_id: Mapped[str | None] = mapped_column(String(150), unique=True, nullable=True)
     reason: Mapped[str] = mapped_column(Text, default="")
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Set after an unclear answer from a provider that can recognise a repeated request.
+    # Until this time, asking again cannot create a second email.
+    repeat_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Attempt(Record, Base):
@@ -128,6 +132,12 @@ class Audit(Record, Base):
     actor_id: Mapped[str] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(60))
     target: Mapped[str] = mapped_column(String(80), default="")
+
+
+class AuthTry(Record, Base):
+    """Recent sign-in tries. Kept in the database because online every copy of the app has its own memory."""
+    __tablename__ = "auth_tries"
+    visitor: Mapped[str] = mapped_column(String(64), index=True)
 
 
 class WorkerLease(Base):

@@ -3,9 +3,19 @@
 A business uploads its customers and writes a short instruction. AI writes a different English or Urdu reminder for each customer. A person approves the emails, the service sends them on time, and a screen shows what happened to each one.
 
 - **Live app:** https://remindwell-ai-reminder.vercel.app
-- **Understand everything, step by step:** the [understand](understand/README.md) folder
-- **Report (what was built, left out and changed):** [docs/REPORT.md](docs/REPORT.md)
+- **Report (what was built, left out and changed):** [docs/REPORT.md](docs/REPORT.md) ([PDF](docs/RemindWell_Report.pdf))
 - **Hosting:** [docs/HOSTING.md](docs/HOSTING.md)
+
+## Main features
+
+- Import customers from CSV or Excel, with a clear reason for every rejected row
+- English and Urdu emails written by AI; names, amounts and dates are filled in by code
+- A person approves every campaign before anything is sent
+- Scheduled sending with sending hours, daily limits, retries, pause and unsubscribe
+- Duplicate protection in the database, and recovery after a crash
+- Results for every email, with an export
+
+**Built with:** Python, FastAPI, SQLAlchemy, SQLite or PostgreSQL, and plain JavaScript.
 
 ## Use the live app
 
@@ -52,11 +62,28 @@ The tests use a temporary database. They never contact an AI company or send an 
 
 | Column | Needed | Example |
 | --- | --- | --- |
-| `email` | yes | amina@example.com |
-| `name` | yes | Amina Khan |
+| `email` | yes | imad@example.com |
+| `name` | yes | Imad Khan |
 | `reference` | this or `due_date` | INV-1001 |
 | `due_date` | this or `reference` | 2027-01-31 |
 | `amount`, `currency` | no, but together | 12500, PKR |
 | `language` | no, English if empty | en or ur |
 
-CSV or Excel (.xlsx), up to 5 MB and 5,000 rows.
+CSV or Excel (.xlsx), up to 4.3 MB and 50,000 rows.
+
+## Project structure
+
+| Path | What it holds |
+| --- | --- |
+| `app.py` | Entry point used by Vercel |
+| `remindwell/web.py`, `remindwell/routes/` | The web application and its API |
+| `remindwell/models.py`, `remindwell/db.py` | Database tables and connection |
+| `remindwell/importer.py` | Reads and checks customer files |
+| `remindwell/ai.py`, `remindwell/writer.py` | AI connection and email writing |
+| `remindwell/work.py` | Job engine: creating, writing and sending emails |
+| `remindwell/mailer.py` | Gmail and Resend sending |
+| `remindwell/worker.py`, `remindwell/scheduled.py` | Background work, on a computer and online |
+| `remindwell/config.py`, `remindwell/security.py` | Settings, passwords and signatures |
+| `static/` | The screens and the sample customer file |
+| `tests/`, `scripts/run_tests.py` | Automated tests |
+| `docs/` | Report and hosting guide |

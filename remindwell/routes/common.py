@@ -1,17 +1,14 @@
-"""MODULE 7a - Checks shared by all routes: who is signed in, and does this record belong to them?"""
+"""Checks shared by all routes: who is signed in, and does this record belong to them?"""
 import hmac
-import time
-from collections import defaultdict, deque
+from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from ..config import settings
 from ..db import Session, now
-from ..models import LoginSession, User
-from ..security import csrf, token_hash
-
-attempts_by_ip = defaultdict(deque)
+from ..models import AuthTry, LoginSession, User
+from ..security import csrf, sign, token_hash
 
 
 def database():
@@ -27,18 +24,19 @@ def check_origin(request):
         raise HTTPException(403, "Unexpected request origin")
 
 
-def rate_auth(request):
+def rate_auth(request, db):
     """At most 15 sign-in or sign-up tries per visitor in 15 minutes."""
     ip = request.client.host if request.client else "unknown"
     if settings.serverless:  # the host sets this header itself, so visitors cannot fake it
         ip = request.headers.get("x-forwarded-for", ip).split(",")[0].strip()
-    stamp = time.monotonic()
-    queue = attempts_by_ip[ip]
-    while queue and queue[0] < stamp - 900:
-        queue.popleft()
-    if len(queue) >= 15:
+    visitor = sign("visitor:" + ip)  # the address itself is not stored
+    db.execute(delete(AuthTry).where(AuthTry.created_at < now() - timedelta(minutes=15)))
+    tries = db.scalar(select(func.count(AuthTry.id)).where(AuthTry.visitor == visitor)) or 0
+    if tries < 15:
+        db.add(AuthTry(visitor=visitor))
+    db.commit()
+    if tries >= 15:
         raise HTTPException(429, "Too many attempts. Try again later.")
-    queue.append(stamp)
 
 
 def current_user(request: Request, db=Depends(database)):

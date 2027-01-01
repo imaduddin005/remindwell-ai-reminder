@@ -1,4 +1,4 @@
-"""MODULE 3 - Reading a customer file. Every row is kept, with a clear reason if it is wrong."""
+"""Reading a customer file. Every row is kept, with a clear reason if it is wrong."""
 import csv
 import io
 import re
@@ -9,8 +9,8 @@ from decimal import Decimal, InvalidOperation
 from email_validator import EmailNotValidError, validate_email
 from openpyxl import load_workbook
 
-MAX_BYTES = 5 * 1024 * 1024
-MAX_ROWS = 5000
+MAX_BYTES = 4_300_000  # Vercel refuses requests above 4.5 MB
+MAX_ROWS = 50_000
 FIELDS = {"email", "name", "reference", "due_date", "amount", "currency", "language"}
 # Other names people commonly give these columns.
 ALIASES = {"email_address": "email", "e-mail": "email", "customer": "name", "customer_name": "name", "full_name": "name",
@@ -21,7 +21,7 @@ LANGUAGES = {"": "en", "english": "en", "urdu": "ur"}
 
 def parse_file(filename, content):
     if len(content) > MAX_BYTES:
-        raise ValueError("File exceeds the 5 MB limit.")
+        raise ValueError("File exceeds the 4.3 MB limit. Split it, or remove columns that are not needed.")
     extension = filename.rsplit(".", 1)[-1].lower()
     if extension == "csv":
         try:
@@ -32,13 +32,13 @@ def parse_file(filename, content):
     elif extension == "xlsx":
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                if sum(x.file_size for x in archive.infolist()) > 30 * 1024 * 1024:
+                if sum(x.file_size for x in archive.infolist()) > 80 * 1024 * 1024:
                     raise ValueError("Expanded workbook is too large.")
             workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=False, keep_links=False)
             sheet = workbook.active
             if (sheet.max_row or 0) > MAX_ROWS + 1 or (sheet.max_column or 0) > 30:
                 workbook.close()
-                raise ValueError("Workbook exceeds 5,000 rows or 30 columns.")
+                raise ValueError("Workbook exceeds 50,000 rows or 30 columns.")
             rows = []
             for row in sheet.iter_rows():
                 if len(rows) > MAX_ROWS:
@@ -54,7 +54,7 @@ def parse_file(filename, content):
     if not rows:
         raise ValueError("The file is empty.")
     if len(rows) > MAX_ROWS + 1:
-        raise ValueError("The file exceeds 5,000 customer rows.")
+        raise ValueError("The file exceeds 50,000 customer rows.")
     headers = [str(x or "").strip().lower().replace(" ", "_") for x in rows[0]]
     headers = [ALIASES.get(x, x) for x in headers]
     while headers and not headers[-1]:  # spreadsheets often leave empty columns at the end

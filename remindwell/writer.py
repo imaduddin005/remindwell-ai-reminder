@@ -1,4 +1,4 @@
-"""MODULE 4b - Writing emails. The AI writes the words; this code writes the facts.
+"""Writing emails. The AI writes the words; this code writes the facts.
 
 The AI never sees a customer's name, email, amount or date. It gets a description such as
 "payment is slightly late" and writes text containing a {{name}} blank. Code checks the text,

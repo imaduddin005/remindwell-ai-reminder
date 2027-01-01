@@ -30,7 +30,6 @@ from remindwell.models import Block, Business, Campaign, Job, MailEvent
 from remindwell.security import unsubscribe_token, verify_webhook
 from remindwell import ai, mailer, work, writer
 from remindwell.importer import parse_file
-from remindwell.routes.common import attempts_by_ip
 from remindwell.web import app
 
 
@@ -43,7 +42,6 @@ class ServiceTests(unittest.TestCase):
     def setUp(self):
         Base.metadata.drop_all(engine)
         init_db()
-        attempts_by_ip.clear()
         self.client = TestClient(app)
         self.csrf = self.register(self.client, "owner@example.com")
 
@@ -327,7 +325,7 @@ class ServiceTests(unittest.TestCase):
                 smtp.return_value.send_message.side_effect = error
                 self.assertEqual(self.mail()[0], expected, repr(error))
             smtp.return_value.login.side_effect = errors.SMTPAuthenticationError(535, b"")
-            self.assertEqual(self.mail()[0], "retry")
+            self.assertEqual(self.mail()[0], "setup")
             smtp.side_effect = OSError()
             self.assertEqual(self.mail()[0], "retry")
 
@@ -419,11 +417,139 @@ class ServiceTests(unittest.TestCase):
             self.assertIn("last_sent_at", {c["name"] for c in inspect(connection).get_columns("businesses")})
 
     def test_large_list(self):
-        lines = "email,name,reference\n" + "".join(f"p{i}@example.com,Person,INV-{i}\n" for i in range(5000))
+        lines = "email,name,reference\n" + "".join(f"p{i}@example.com,Person,INV-{i}\n" for i in range(50000))
         upload = self.post("/api/uploads", files={"file": ("big.csv", lines)}).json()
         started = time.monotonic()
-        self.assertEqual(self.campaign(upload["id"])["counts"], {"pending": 5000})
-        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(self.campaign(upload["id"])["counts"], {"pending": 50000})
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(work.write_some(), 500)
+
+    # ---------- Sending safety ----------
+
+    def live(self, **more):
+        """Pretend real sending is on. Nothing leaves, because each test replaces the last step."""
+        return Settings(**{"send_mode": "live", "resend_key": "re_test", "mail_from": "a@shop.pk", "webhook_secret": "x", **more})
+
+    def states(self, campaign):
+        return self.client.get(f"/api/campaigns/{campaign['id']}").json()["counts"]
+
+    def make_due(self):
+        with Session.begin() as db:
+            for job in db.scalars(select(Job)):
+                job.next_at = now()
+
+    def test_unclear_resend_answer_is_repeated_with_the_same_key(self):
+        campaign = self.ready_campaign()
+        with patch.object(mailer, "settings", self.live()), patch.object(work, "settings", self.live()), \
+                patch.object(mailer, "reserved", return_value=False), patch.object(mailer.httpx, "post") as post:
+            post.side_effect = mailer.httpx.ReadTimeout("slow")
+            self.assertEqual([work.send_one(), work.send_one()], ["sent", "sent"])
+            self.assertEqual(self.states(campaign), {"retry": 2})
+            self.make_due()
+            post.side_effect = [mailer.httpx.Response(200, json={"id": f"r{i}"}) for i in range(2)]
+            while work.send_one():
+                pass
+            keys = [call.kwargs["headers"]["Idempotency-Key"] for call in post.call_args_list]
+        self.assertEqual((len(keys), len(set(keys))), (4, 2))
+        self.assertEqual(self.states(campaign), {"accepted": 2})
+
+    def test_unclear_answer_is_not_repeated_after_the_key_expires(self):
+        campaign = self.ready_campaign()
+        with patch.object(mailer, "can_repeat", return_value=True), patch.object(mailer, "send", return_value=("unknown", None, "Timeout")) as send:
+            work.send_one(), work.send_one()
+            with Session.begin() as db:
+                for job in db.scalars(select(Job)):
+                    job.next_at, job.repeat_until = now(), now() - timedelta(minutes=1)
+            while work.send_one():
+                pass
+            self.assertEqual(send.call_count, 2)
+        self.assertEqual(self.states(campaign), {"unknown": 2})
+
+    def test_wrong_mail_key_pauses_instead_of_failing(self):
+        campaign = self.ready_campaign()
+        with patch.object(mailer, "settings", self.live()), patch.object(mailer.httpx, "post", return_value=mailer.httpx.Response(401, json={})):
+            self.assertEqual(mailer.send_resend("j", 1, "a", "b", "c", "s", "t", "h", {})[0], "setup")
+        with patch.object(mailer, "send", return_value=("setup", None, "Check the key")):
+            self.assertEqual(work.send_one(), "sent")
+            self.assertIsNone(work.send_one())
+        self.assertEqual(self.states(campaign), {"ready": 2})
+        self.make_due()
+        while work.send_one():
+            pass
+        self.assertEqual(self.states(campaign), {"simulated": 2})
+
+    def test_late_event_settles_an_unknown_email(self):
+        from remindwell.routes.public import save_event
+        campaign = self.ready_campaign()
+        with patch.object(mailer, "send", return_value=("unknown", None, "Timeout")):
+            while work.send_one():
+                pass
+        job = self.client.get(f"/api/campaigns/{campaign['id']}/jobs").json()[0]
+        save_event("event-9", "resend-9", "email.delivered", job["id"])
+        save_event("event-9", "resend-9", "email.delivered", job["id"])
+        self.assertEqual(self.states(campaign), {"delivered": 1, "unknown": 1})
+
+    def test_event_that_beats_the_answer_is_kept(self):
+        from remindwell.routes.public import save_event
+        campaign = self.ready_campaign()
+
+        def send(job_id, **_):
+            save_event("e-" + job_id, "p-" + job_id, "email.delivered", job_id)
+            return "accepted", "p-" + job_id, ""
+        with patch.object(mailer, "send", side_effect=send):
+            while work.send_one():
+                pass
+        self.assertEqual(self.states(campaign), {"delivered": 2})
+
+    def test_overlapping_send_again_clicks_send_once(self):
+        self.ready_campaign()
+        with patch.object(mailer, "send", return_value=("unknown", None, "Timeout")):
+            work.send_one()
+        with Session() as first, Session() as second:
+            jobs = [db.scalar(select(Job).where(Job.state == "unknown")) for db in (first, second)]
+            self.assertTrue(work.move(first, jobs[0], state="retry"))
+            first.commit()
+            self.assertFalse(work.move(second, jobs[1], state="retry"))
+
+    def test_large_live_list_does_not_expire(self):
+        with Session.begin() as db:
+            db.scalar(select(Business)).daily_limit = 1
+        with patch.object(work, "settings", self.live()):
+            campaign = self.ready_campaign()
+            clock = [now()]
+            with patch.object(work, "now", lambda: clock[0]), patch.object(mailer, "send", return_value=("simulated", None, "")):
+                for day in range(4):
+                    while work.send_one():
+                        pass
+                    with Session.begin() as db:  # the attempt must carry the pretend date
+                        for attempt in db.scalars(select(work.Attempt).where(work.Attempt.created_at > clock[0] - timedelta(hours=1))):
+                            attempt.created_at = clock[0]
+                    clock[0] += timedelta(days=1)
+        self.assertEqual(self.states(campaign), {"simulated": 2})
+
+    def test_same_list_on_another_day_is_skipped_unless_chosen(self):
+        upload = self.upload()
+        self.campaign(upload)
+        data = {"upload_id": upload, "name": "Again", "kind": "invoice", "instruction": "Keep it polite", "permission": True,
+                "send_at": (now() + timedelta(days=2)).replace(tzinfo=timezone.utc).isoformat()}
+        self.assertEqual(self.post("/api/campaigns", json={**data, "request_key": "again-001"}).json()["counts"], {"skipped": 2})
+        self.assertEqual(self.post("/api/campaigns", json={**data, "request_key": "again-002", "skip_recent": False}).json()["counts"], {"pending": 2})
+
+    def test_too_many_bounces_pause_the_business(self):
+        campaign = self.ready_campaign()
+        with Session.begin() as db:
+            job = db.scalar(select(Job))
+            db.add_all(Job(business_id=job.business_id, campaign_id=job.campaign_id, customer_id=job.customer_id,
+                           state="bounced" if i < 4 else "delivered") for i in range(60))
+            db.flush()
+            work.protect_reputation(db, job.business_id)
+        self.assertTrue(self.client.get("/api/me").json()["paused"])
+        self.assertTrue(campaign)
+
+    def test_sign_in_limit_is_kept_in_the_database(self):
+        guest = TestClient(app)
+        codes = [guest.post("/api/login", json={"email": "owner@example.com", "password": "wrong"}).status_code for _ in range(16)]
+        self.assertEqual((codes[0], codes[-1]), (401, 429))
 
 
 if __name__ == "__main__":

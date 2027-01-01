@@ -1,4 +1,4 @@
-"""MODULE 7 - The web application: joins the routes together and starts the background worker."""
+"""The web application: joins the routes together and starts the background worker."""
 import logging
 import threading
 from contextlib import asynccontextmanager

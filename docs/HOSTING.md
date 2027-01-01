@@ -47,7 +47,7 @@ For Resend instead of Gmail, set `RESEND_API_KEY`, `MAIL_FROM` and `RESEND_WEBHO
 ## Limits to know
 
 - With no campaign page open, work can start up to about 30 minutes late: the schedule runs every 15 minutes and Vercel may delay a run by up to 15 more.
-- Work is done in short turns, one at a time for all businesses. This suits a demo and small businesses, not the million emails a day in the design.
+- Work is done in short turns: one scheduled turn for everyone, plus one for each business with a campaign page open. This suits a demo and small businesses, not the million emails a day in the design.
 - Gmail limits how many emails an account may send in a day (about 500). The app allows each business 100.
 - Groq's free plan limits requests. Its documentation listed about 10 requests a minute and 100 a day for this model, which is up to 500 emails a day. The app waits when asked to slow down, so a long list takes longer. See your real limits at https://console.groq.com/settings/limits.
 - No customer details are sent to the AI, but the business's own instruction is, so keep private information out of it.

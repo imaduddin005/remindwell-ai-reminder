@@ -1,4 +1,4 @@
-"""MODULE 6a - The always-running worker, used on your own computer.
+"""The always-running worker, used on your own computer.
 
 One loop writes emails and another sends them, so slow AI answers never delay sending.
 """
@@ -26,7 +26,7 @@ def loop(stop, step, busy_wait):
 def run(stop):
     init_db()
     threads = [threading.Thread(target=loop, args=(stop, write_some, 0.1), daemon=True),
-               threading.Thread(target=loop, args=(stop, send_one, max(settings.send_interval, 0.1)), daemon=True)]
+               threading.Thread(target=loop, args=(stop, send_one, max(settings.send_interval, 0.1) if settings.send_mode == "live" else 0.01), daemon=True)]
     for thread in threads:
         thread.start()
     while not stop.is_set():

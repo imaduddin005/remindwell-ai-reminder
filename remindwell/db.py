@@ -1,4 +1,4 @@
-"""MODULE 2a - The database connection. SQLite on your computer, PostgreSQL online."""
+"""The database connection. SQLite on your computer, PostgreSQL online."""
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -47,15 +47,22 @@ Session = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def add_missing_columns(connection):
-    """create_all() makes new tables but never changes old ones, so add newer columns here."""
-    existing = {column["name"] for column in inspect(connection).get_columns("businesses")}
+    """create_all() makes new tables but never changes old ones, so add newer columns and indexes here."""
     false = "FALSE" if connection.dialect.name == "postgresql" else "0"
-    for name, definition in {"live": "BOOLEAN NOT NULL DEFAULT " + false,
-                             "send_from_hour": "INTEGER NOT NULL DEFAULT 8",
-                             "send_to_hour": "INTEGER NOT NULL DEFAULT 20",
-                             "last_sent_at": "TIMESTAMP"}.items():
-        if name not in existing:
-            connection.execute(text(f"ALTER TABLE businesses ADD COLUMN {name} {definition}"))
+    newer = {"businesses": {"live": "BOOLEAN NOT NULL DEFAULT " + false,
+                            "send_from_hour": "INTEGER NOT NULL DEFAULT 8",
+                            "send_to_hour": "INTEGER NOT NULL DEFAULT 20",
+                            "last_sent_at": "TIMESTAMP"},
+             "jobs": {"repeat_until": "TIMESTAMP"}}
+    for table, columns in newer.items():
+        if not inspect(connection).has_table(table):
+            continue
+        existing = {column["name"] for column in inspect(connection).get_columns(table)}
+        for name, definition in columns.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
+        if table == "jobs":
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_jobs_campaign_state ON jobs (campaign_id, state)"))
 
 
 def init_db():

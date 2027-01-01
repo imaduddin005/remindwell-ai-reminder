@@ -1,18 +1,18 @@
-"""MODULE 7d - Creating campaigns, reviewing emails, approving, and reading the results."""
+"""Creating campaigns, reviewing emails, approving, and reading the results."""
 import csv
 import io
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from ..config import settings
 from ..db import now
 from ..models import Attempt, Business, Campaign, Customer, Job, Upload, audit
 from ..scheduled import run_turn
-from ..work import create_campaign, refresh_campaign
+from ..work import create_campaign, days_needed, lock_job, move, refresh_campaign
 from .common import current_user, database, iso, owned
 
 router = APIRouter(prefix="/api")
@@ -27,6 +27,7 @@ class CampaignInput(BaseModel):
     instruction: str = Field(min_length=3, max_length=1000)
     send_at: datetime
     permission: bool
+    skip_recent: bool = True
 
     @field_validator("send_at")
     @classmethod
@@ -49,7 +50,9 @@ def campaign_info(db, campaign):
     counts = count_states(db, Job.campaign_id == campaign.id)
     return {"id": campaign.id, "name": campaign.name, "kind": campaign.kind, "status": campaign.status,
             "send_at": iso(campaign.send_at), "expires_at": iso(campaign.expires_at), "counts": counts,
-            "due": campaign.send_at <= now(), "total": sum(counts.values())}
+            "due": campaign.send_at <= now(), "total": sum(counts.values()),
+            "days": days_needed(db, db.get(Business, campaign.business_id), campaign)
+            if campaign.status in {"waiting_approval", "scheduled"} else 0}
 
 
 def by_request_key(db, user, key):
@@ -146,7 +149,8 @@ def export(ident: str, user=Depends(current_user), db=Depends(database)):
 
 @router.post("/campaigns/{ident}/{action}")
 def campaign_action(ident: str, action: str, user=Depends(current_user), db=Depends(database)):
-    campaign = owned(db, Campaign, ident, user.business_id)
+    owned(db, Campaign, ident, user.business_id)
+    campaign = db.scalar(select(Campaign).where(Campaign.id == ident).with_for_update().execution_options(populate_existing=True))
     allowed = {"approve": ({"waiting_approval"}, "scheduled"), "pause": ({"scheduled"}, "paused"),
                "resume": ({"paused"}, "scheduled"),
                "cancel": ({"writing", "waiting_approval", "scheduled", "paused"}, "cancelled")}
@@ -154,10 +158,17 @@ def campaign_action(ident: str, action: str, user=Depends(current_user), db=Depe
         raise HTTPException(409, "Action is not available in the current state")
     campaign.status = allowed[action][1]
     if action == "cancel":
-        for job in db.scalars(select(Job).where(Job.campaign_id == ident, Job.state.in_(UNSENT))):
-            job.state, job.reason, job.lease_until = "skipped", "Campaign cancelled", None
-            if job.attempt_count == 0:  # never tried, so the same reminder may be created again
-                job.reminder_key = None
+        # Never tried, so the same reminder may be created again.
+        db.execute(update(Job).where(Job.campaign_id == ident, Job.state.in_(UNSENT), Job.attempt_count == 0)
+                   .values(reminder_key=None))
+        db.execute(update(Job).where(Job.campaign_id == ident, Job.state == "retry", Job.repeat_until.is_not(None))
+                   .values(state="unknown", repeat_until=None, reason="Campaign cancelled, but an earlier try may have left"))
+        db.execute(update(Job).where(Job.campaign_id == ident, Job.state.in_(UNSENT))
+                   .values(state="skipped", reason="Campaign cancelled", lease_until=None))
+    if action == "approve":
+        # The daily limit can spread a large list over many days, so it must not expire before its turn.
+        days = days_needed(db, db.get(Business, user.business_id), campaign)
+        campaign.expires_at = max(campaign.send_at, now()) + timedelta(days=days + 1)
     audit(db, user.business_id, user.id, action + "_campaign", ident)
     refresh_campaign(db, ident)
     db.commit()
@@ -169,9 +180,9 @@ def edit_job(ident: str, data: EditDraft, user=Depends(current_user), db=Depends
     job = owned(db, Job, ident, user.business_id)
     if db.get(Campaign, job.campaign_id).status != "waiting_approval" or job.state != "ready":
         raise HTTPException(409, "Only emails waiting for approval can be edited")
-    job.subject, job.body = data.subject, data.body
-    if not job.writer.endswith("+ edited"):
-        job.writer += " + edited"
+    edited = job.writer if job.writer.endswith("+ edited") else job.writer + " + edited"
+    if not move(db, job, subject=data.subject, body=data.body, writer=edited):
+        raise HTTPException(409, "This email has just changed. Please look again.")
     audit(db, user.business_id, user.id, "edit_draft", job.id)
     db.commit()
     return {"ok": True}
@@ -179,24 +190,29 @@ def edit_job(ident: str, data: EditDraft, user=Depends(current_user), db=Depends
 
 @router.post("/jobs/{ident}/{action}")
 def job_action(ident: str, action: str, user=Depends(current_user), db=Depends(database)):
-    job = owned(db, Job, ident, user.business_id)
-    campaign = db.get(Campaign, job.campaign_id)
+    owned(db, Job, ident, user.business_id)
+    campaign, job = lock_job(db, ident)
     log_as = {"paid": "mark_paid", "close": "close_unknown", "resend": "send_again", "rewrite": "rewrite_draft"}
     if action == "paid" and job.state in UNSENT:
-        job.state, job.reason, job.lease_until = "skipped", "Marked paid or resolved", None
+        maybe = job.repeat_until is not None
+        done = move(db, job, state="closed" if maybe else "skipped", repeat_until=None, lease_until=None,
+                    reason="Marked paid or resolved" + (", but an earlier try may have left" if maybe else ""))
     elif action == "close" and job.state == "unknown":
-        job.state, job.reason = "closed", "Closed by a person without sending again"
+        done = move(db, job, state="closed", reason="Closed by a person without sending again")
     elif action == "resend" and job.state in {"unknown", "failed"} and campaign.status in {"scheduled", "paused", "done"}:
-        # A person made this choice, so give the campaign time to finish it.
-        job.state, job.reason, job.next_at = "retry", "Sending again, chosen by a person", now()
-        campaign.expires_at = max(campaign.expires_at, now() + timedelta(hours=24))
-        if campaign.status == "done":
-            campaign.status = "scheduled"
+        done = move(db, job, state="retry", reason="Sending again, chosen by a person", next_at=now(), repeat_until=None)
+        if done:  # a person made this choice, so give the campaign time to finish it
+            campaign.expires_at = max(campaign.expires_at, now() + timedelta(hours=24))
+            if campaign.status == "done":
+                campaign.status = "scheduled"
     elif action == "rewrite" and job.state == "ready" and campaign.status == "waiting_approval":
-        job.state, job.subject, job.body, job.next_at = "pending", "", "", now()
-        campaign.status = "writing"
+        done = move(db, job, state="pending", subject="", body="", next_at=now())
+        if done:
+            campaign.status = "writing"
     else:
         raise HTTPException(409, "Action is not available for this email")
+    if not done:
+        raise HTTPException(409, "This email has just changed. Please look again.")
     audit(db, user.business_id, user.id, log_as[action], job.id)
     refresh_campaign(db, campaign.id)
     db.commit()

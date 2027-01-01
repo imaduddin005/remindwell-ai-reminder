@@ -1,4 +1,4 @@
-"""MODULE 4a - The AI connection. The only file that talks to an AI company."""
+"""The AI connection. The only file that talks to an AI company."""
 import json
 import logging
 

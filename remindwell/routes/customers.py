@@ -1,10 +1,10 @@
-"""MODULE 7c - Uploading customers, typing one in, and the blocked list."""
+"""Uploading customers, typing one in, and the blocked list."""
 import csv
 import io
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from ..importer import MAX_BYTES, parse_file
 from ..models import Block, Customer, Upload, audit
@@ -22,7 +22,7 @@ def save_rows(db, user, filename, rows):
     entry = Upload(business_id=user.business_id, filename=filename, total=len(rows), valid=sum(not x["error"] for x in rows))
     db.add(entry)
     db.flush()
-    db.add_all(Customer(upload_id=entry.id, **row) for row in rows)
+    db.execute(insert(Customer), [{"upload_id": entry.id, **row} for row in rows])
     audit(db, user.business_id, user.id, "add_customers", entry.id)
     db.commit()
     return upload_info(entry)

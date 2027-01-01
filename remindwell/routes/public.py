@@ -1,4 +1,4 @@
-"""MODULE 7e - Addresses used by others: the mail provider, the host's schedule, and customers unsubscribing."""
+"""Addresses used by others: the mail provider, the host's schedule, and customers unsubscribing."""
 import hmac
 import json
 
@@ -13,7 +13,7 @@ from ..db import Session
 from ..models import Customer, Job, MailEvent
 from ..scheduled import run_turn
 from ..security import verify_unsubscribe, verify_webhook
-from ..work import add_block, apply_events
+from ..work import add_block, apply_events, lock_job, refresh_campaign
 from .common import database
 
 router = APIRouter()
@@ -35,16 +35,23 @@ def scheduled_turn(request: Request):
     return run_turn()
 
 
-def save_event(event_id, provider_id, kind):
+def save_event(event_id, provider_id, kind, job_id=None):
     with Session() as db:
         if db.scalar(select(MailEvent.id).where(MailEvent.event_id == event_id)):
             return  # the same event may arrive twice
         try:
             db.add(MailEvent(event_id=event_id, provider_id=provider_id, kind=kind))
             db.flush()
-            job = db.scalar(select(Job).where(Job.provider_id == provider_id).with_for_update())
-            if job:
+            found = db.scalar(select(Job.id).where(Job.provider_id == provider_id))
+            if not found and job_id:
+                # No clear answer came back when sending, but the event carries our own job number.
+                found = db.scalar(select(Job.id).where(Job.id == job_id, Job.provider_id.is_(None)))
+            if found:
+                campaign, job = lock_job(db, found)
+                job.provider_id = job.provider_id or provider_id
+                db.flush()
                 apply_events(db, job)
+                refresh_campaign(db, campaign.id)
             db.commit()
         except IntegrityError:
             db.rollback()
@@ -60,9 +67,13 @@ async def resend_webhook(request: Request):
         kind, provider_id = payload["type"], payload["data"]["email_id"]
         if not isinstance(kind, str) or not isinstance(provider_id, str) or len(kind) > 50 or len(provider_id) > 150:
             raise ValueError
-    except (ValueError, KeyError, TypeError):
+        tags = payload["data"].get("tags") or {}
+        if isinstance(tags, list):
+            tags = {tag.get("name"): tag.get("value") for tag in tags}
+        job_id = str(tags.get("job_id") or "")[:32]
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(400, "Invalid event")
-    await run_in_threadpool(save_event, request.headers["svix-id"], provider_id, kind)
+    await run_in_threadpool(save_event, request.headers["svix-id"], provider_id, kind, job_id)
     return {"ok": True}
 
 

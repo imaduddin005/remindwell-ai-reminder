@@ -1,10 +1,11 @@
-"""MODULE 5a - Handing one email to a mail provider.
+"""Handing one email to a mail provider.
 
 send() returns (state, provider_id, reason). The important question after a problem is
 "could the email have left?":
   retry   - no, it definitely did not leave, so trying again later is safe
   failed  - no, and trying again will not help
-  unknown - maybe. We never resend these automatically, because the customer could get two copies.
+  unknown - maybe. Repeated automatically only when the provider can recognise the repeat (see can_repeat).
+  setup   - no, because our own mail account is refused. Every email would fail, so sending is paused.
 """
 import smtplib
 import ssl
@@ -24,6 +25,11 @@ RESERVED = ("example.com", "example.org", "example.net", ".example", ".test", ".
 def reserved(email):
     domain = email.rsplit("@", 1)[-1].lower()
     return any(domain == r.lstrip(".") or domain.endswith("." + r.lstrip(".")) for r in RESERVED)
+
+
+def can_repeat(live):
+    """Resend remembers our Idempotency-Key for 24 hours and will not send twice. Gmail has no such key."""
+    return settings.send_mode == "live" and live and settings.mail_provider == "resend"
 
 
 def send(job_id, attempt, live, business, reply_to, email, language, subject, body):
@@ -62,7 +68,7 @@ def send_smtp(job_id, attempt, sender, reply_to, email, subject, text, html, hea
         client.login(settings.smtp_user, settings.smtp_password)
     except smtplib.SMTPAuthenticationError:
         client.close()
-        return "retry", None, "The mail account refused the login. Check SMTP_USER and SMTP_PASSWORD"
+        return "setup", None, "The mail account refused the login. Check SMTP_USER and SMTP_PASSWORD"
     except (smtplib.SMTPException, OSError):
         if client:
             client.close()
@@ -89,9 +95,16 @@ def send_resend(job_id, attempt, sender, reply_to, email, subject, text, html, h
             "https://api.resend.com/emails", timeout=10,
             headers={"Authorization": "Bearer " + settings.resend_key, "Idempotency-Key": "remindwell/" + job_id},
             json={"from": sender, "to": [email], "reply_to": reply_to, "subject": subject,
-                  "text": text, "html": html, "headers": headers})
+                  "text": text, "html": html, "headers": headers,
+                  "tags": [{"name": "job_id", "value": job_id}]})  # returned in every event
+        if response.status_code in (401, 403):
+            return "setup", None, "The mail provider refused our account. Check RESEND_API_KEY and the sending domain"
         if response.status_code == 429:
+            if "quota" in response.text:
+                return "setup", None, "The mail provider's sending quota is used up"
             return "retry", None, "The provider asked us to slow down"
+        if response.status_code == 409:  # this key was already used, so an earlier request did arrive
+            return "unknown", None, "The provider is already handling this email"
         if 400 <= response.status_code < 500:
             return "failed", None, f"The provider refused the email (HTTP {response.status_code})"
         provider_id = response.json().get("id") if response.status_code < 300 else None
